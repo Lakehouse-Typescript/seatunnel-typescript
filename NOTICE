@@ -1,0 +1,6 @@
+SeaTunnel TypeScript
+
+This independent implementation follows the data integration model of
+Apache SeaTunnel (https://seatunnel.apache.org/), a project of the Apache
+Software Foundation. Apache SeaTunnel and SeaTunnel are trademarks of
+the Apache Software Foundation.

@@ -1,0 +1,84 @@
+{
+  "name": "seatunnel-typescript",
+  "version": "0.1.0",
+  "description": "Run SeaTunnel-style data integration jobs locally with TypeScript, HOCON, JSON and SQL.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "keywords": [
+    "seatunnel",
+    "data-integration",
+    "etl",
+    "typescript",
+    "sql",
+    "hocon"
+  ],
+  "engines": {
+    "node": ">=22.15"
+  },
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "default": "./dist/errors.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "seatunnel-ts": "dist/cli.js",
+    "seatunnel-typescript": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "docs",
+    "examples",
+    "README.md",
+    "FEATURES.md",
+    "GUIDE.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "npm run build && npm run typecheck && node --test test/*.test.mjs",
+    "test:package": "npm run build && node scripts/package.mjs",
+    "test:stress": "npm run build && node --max-old-space-size=52 --max-semi-space-size=4 scripts/stress.mjs",
+    "test:coverage": "npm run build && node --experimental-test-coverage --test-coverage-include='dist/**/*.js' --test test/*.test.mjs",
+    "demo": "npm run build && node dist/cli.js --config examples/orders.conf && node --experimental-strip-types examples/pipeline.ts",
+    "format": "prettier --write src test scripts reference/*.mjs examples docs *.md package.json tsconfig*.json",
+    "format:check": "prettier --check src test scripts reference/*.mjs examples docs *.md package.json tsconfig*.json",
+    "check": "npm run format:check && npm test && npm run test:package",
+    "prepack": "npm run clean && npm run build",
+    "test:reference": "npm run build && node reference/compare.mjs"
+  },
+  "dependencies": {
+    "csv-parse": ">=5.5",
+    "decimal.js": ">=10"
+  },
+  "devDependencies": {
+    "@types/node": ">=22.15",
+    "parquet-typescript": ">=0.3",
+    "prettier": ">=3",
+    "typescript": ">=5.9"
+  },
+  "prettier": {
+    "singleQuote": true,
+    "printWidth": 108,
+    "proseWrap": "always"
+  },
+  "peerDependencies": {
+    "parquet-typescript": ">=0.3"
+  },
+  "peerDependenciesMeta": {
+    "parquet-typescript": {
+      "optional": true
+    }
+  }
+}
