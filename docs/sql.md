@@ -50,6 +50,19 @@ Integer division truncates toward zero. For fractional results, declare a floati
 `CAST('123456789012345678.99' AS DECIMAL(38,2))`. Decimal arithmetic keeps fixed scale. Casting text to a
 smaller scale rounds toward positive infinity, and casting a floating value rounds half up.
 
+`COALESCE`, `IFNULL`, `IF` and `CASE` choose a common numeric type across their result branches. For
+example, with an integer `quantity` and a double `estimate`, `COALESCE(quantity, estimate) / 2` returns
+`2.5` when either column supplies `5`. Later SQL transforms use the same type, and each row evaluates only
+the branches needed to choose its value.
+
+Decimal and integer branches retain the largest declared scale. The selected value must fit 38 digits
+including that scale. When a choice combines floating and decimal values, it keeps floating numbers and
+exact decimal strings in their original forms and compares both numerically.
+
+Apache SeaTunnel 3.1.0 uses the first argument's type for these mixed numeric `COALESCE` and `IFNULL`
+expressions. To choose a specific result type in TypeScript, use an explicit cast such as
+`CAST(COALESCE(quantity, estimate) AS INT) / 2`.
+
 The runner uses a single local evaluator for the `ZETA` and `INTERNAL` option names. It accepts one
 row-level `SELECT` per transform. Use a [Jdbc source query](jdbc.md) for SQLite joins, grouping and
 ordering. See the [Apache SeaTunnel SQL transform](https://seatunnel.apache.org/docs/3.1.0/transforms/sql/)

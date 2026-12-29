@@ -53,6 +53,8 @@ const extensions = new Map([
   ['.ndjson', 'json'],
   ['.csv', 'csv'],
   ['.parquet', 'parquet'],
+  ['.arrows', 'arrow'],
+  ['.arrowstream', 'arrow'],
 ]);
 
 export function common(options: Options, supported: string[]) {
@@ -83,10 +85,11 @@ export function common(options: Options, supported: string[]) {
   const inferred = extensions.get(extname(path).toLowerCase());
   let format = option(options, 'file_format_type', inferred ?? 'csv').toLowerCase();
   if (format === 'jsonl' || format === 'ndjson') format = 'json';
-  if (!['csv', 'text', 'json', 'parquet'].includes(format))
+  if (format === 'arrowstream') format = 'arrow';
+  if (!['csv', 'text', 'json', 'parquet', 'arrow'].includes(format))
     invalid(`unsupported file_format_type ${format}`);
   if (!/^utf-?8$/i.test(option(options, 'encoding', 'UTF-8'))) invalid('expected UTF-8 encoding');
-  if (format === 'parquet') {
+  if (format === 'parquet' || format === 'arrow') {
     for (const key of [
       'delimiter',
       'field_delimiter',
@@ -100,7 +103,8 @@ export function common(options: Options, supported: string[]) {
       'enable_header_write',
       'csv_string_quote_mode',
     ]) {
-      if (Object.hasOwn(options, key)) invalid(`${key} does not apply to Parquet`);
+      if (Object.hasOwn(options, key))
+        invalid(`${key} does not apply to ${format === 'arrow' ? 'Arrow' : 'Parquet'}`);
     }
   } else if (option(options, 'compress_codec', 'none').toLowerCase() !== 'none')
     invalid('expected compress_codec = none');
@@ -134,4 +138,12 @@ export function fileSchema(options: Options) {
   return schemaKey === undefined
     ? undefined
     : parseSchema(schemaKey === 'schema' ? options.schema : { [schemaKey.slice(7)]: options[schemaKey] });
+}
+
+export function rowKindColumn(options: Options, format: string, names: readonly string[] = []) {
+  if (options.row_kind_column === undefined) return;
+  if (format !== 'arrow') invalid('row_kind_column requires Arrow');
+  const key = option(options, 'row_kind_column');
+  if (!key.trim() || names.includes(key)) invalid('row_kind_column must be a distinct metadata column');
+  return key;
 }

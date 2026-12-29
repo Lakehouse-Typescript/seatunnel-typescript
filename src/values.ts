@@ -34,13 +34,31 @@ export function integer(value: unknown, label: string, min = 0, max = Number.MAX
 
 /** Node 22 supplies the original token to the JSON reviver, even after Number has rounded it. */
 export function parseJson(text: string): unknown {
-  return JSON.parse(text, (_key: string, value: unknown, context?: { source?: string }) => {
-    if (typeof value !== 'number') return value;
-    const token = context?.source;
-    if (!Number.isSafeInteger(value) && token && /^-?\d+$/.test(token)) return BigInt(token);
-    if (!Number.isFinite(value)) throw new SeaTunnelError('ROW', 'Non-finite JSON number');
-    return value;
-  });
+  // The reviver sees each surviving object field and one synthetic root property.
+  let fields = -1;
+  const parsed: unknown = JSON.parse(
+    text,
+    function (_key: string, value: unknown, context?: { source?: string }) {
+      if (!Array.isArray(this)) fields++;
+      if (typeof value !== 'number') return value;
+      const token = context?.source;
+      if (!Number.isSafeInteger(value) && token && /^-?\d+$/.test(token)) return BigInt(token);
+      if (!Number.isFinite(value)) throw new SeaTunnelError('ROW', 'Non-finite JSON number');
+      return value;
+    },
+  );
+  if (!text.includes(',')) return parsed;
+
+  // Valid JSON has one unquoted colon per original field. A surplus means
+  // JSON.parse merged duplicate names, including equivalent escape sequences.
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '"') quoted = !quoted;
+    else if (!quoted && text[i] === ':' && --fields < 0)
+      throw new SeaTunnelError('ROW', 'Duplicate JSON field');
+  }
+  return parsed;
 }
 
 export function stringifyJson(value: unknown): string {

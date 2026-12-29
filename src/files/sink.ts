@@ -2,8 +2,9 @@ import { resolve } from 'node:path';
 import { failure } from '../errors.js';
 import type { Context, Options, Row, Writer } from '../types.js';
 import { stringifyJson } from '../values.js';
-import { columns, common, fail, flag, invalid, option, project } from './options.js';
+import { columns, common, fail, flag, invalid, option, project, rowKindColumn } from './options.js';
 import { stage } from './stage.js';
+import { arrowSink } from './arrow.js';
 import { parquetSink } from './parquet.js';
 
 export function fileSink(options: Options): (ctx: Context) => Promise<Writer> {
@@ -11,6 +12,9 @@ export function fileSink(options: Options): (ctx: Context) => Promise<Writer> {
     'schema',
     'schema.fields',
     'schema.columns',
+    'arrow_batch_rows',
+    'arrow_timestamp_unit',
+    'row_kind_column',
     'parquet_batch_rows',
     'parquet_timestamp_unit',
     'path_type',
@@ -27,13 +31,14 @@ export function fileSink(options: Options): (ctx: Context) => Promise<Writer> {
   if (!['file', 'directory'].includes(pathType)) invalid('path_type must be file or directory');
   const directory = pathType === 'directory';
   if (!directory && extension) invalid('filename_extension requires a directory destination');
-  const oneParquet = format === 'parquet' && !directory;
+  const singleStream = (format === 'arrow' || format === 'parquet') && !directory;
   const mode = option(
     options,
     'data_save_mode',
-    oneParquet ? 'ERROR_WHEN_DATA_EXISTS' : 'APPEND_DATA',
+    singleStream ? 'ERROR_WHEN_DATA_EXISTS' : 'APPEND_DATA',
   ).toUpperCase();
-  if (oneParquet && mode === 'APPEND_DATA') invalid('Parquet APPEND_DATA requires a directory destination');
+  if (singleStream && mode === 'APPEND_DATA')
+    invalid((format === 'arrow' ? 'Arrow' : 'Parquet') + ' APPEND_DATA requires a directory destination');
   if (!['APPEND_DATA', 'ERROR_WHEN_DATA_EXISTS', 'DROP_DATA'].includes(mode))
     invalid(`unsupported data_save_mode ${mode}`);
   const schemaMode = option(options, 'schema_save_mode', 'CREATE_SCHEMA_WHEN_NOT_EXIST').toUpperCase();
@@ -50,14 +55,24 @@ export function fileSink(options: Options): (ctx: Context) => Promise<Writer> {
   flag(options, 'single_file_mode');
   const selected = columns(options.sink_columns, 'sink_columns');
 
-  const parquet = format === 'parquet' ? parquetSink(options, selected) : undefined;
-  if (
-    !parquet &&
-    ['schema', 'schema.fields', 'schema.columns', 'parquet_batch_rows', 'parquet_timestamp_unit'].some(
-      (k) => Object.hasOwn(options, k),
-    )
-  )
-    invalid('sink schema, parquet_batch_rows and parquet_timestamp_unit apply to Parquet');
+  const kind = rowKindColumn(options, format, selected);
+  for (const key of [
+    'parquet_batch_rows',
+    'parquet_timestamp_unit',
+    'arrow_batch_rows',
+    'arrow_timestamp_unit',
+  ]) {
+    if (Object.hasOwn(options, key) && !key.startsWith(format + '_'))
+      invalid(key + ' requires ' + key.split('_')[0]);
+  }
+  const binary =
+    format === 'parquet'
+      ? parquetSink(options, selected)
+      : format === 'arrow'
+        ? arrowSink(options, selected, kind)
+        : undefined;
+  if (!binary && ['schema', 'schema.fields', 'schema.columns'].some((k) => Object.hasOwn(options, k)))
+    invalid('sink schema applies to Parquet or Arrow');
 
   function encode(value: unknown): string {
     if (value === null && !nullValue) return '';
@@ -86,19 +101,19 @@ export function fileSink(options: Options): (ctx: Context) => Promise<Writer> {
   return async ({ baseDir, signal }) => {
     signal.throwIfAborted();
     const target = resolve(baseDir, path);
-    const startParquet = await parquet?.(signal);
+    const startBinary = await binary?.(signal);
     const output = await stage({
       target,
       directory,
       mode,
       requireExisting: schemaMode === 'ERROR_WHEN_SCHEMA_NOT_EXIST',
-      extension: extension ?? (format === 'text' ? 'txt' : format),
+      extension: extension ?? (format === 'text' ? 'txt' : format === 'arrow' ? 'arrows' : format),
       empty,
       separator,
     }).catch((cause) => {
       throw failure('FILE', target, cause);
     });
-    if (startParquet) return startParquet(output);
+    if (startBinary) return startBinary(output);
     let names = selected;
     let heading = '';
     let started = false;

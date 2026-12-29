@@ -152,6 +152,23 @@ const cursor = {
   pageing: { page_type: 'Cursor', cursor_field: 'after', cursor_response_field: '$.paging.next' },
 };
 
+test('Http checks the entire page for duplicate fields before delivering its first row', async (t) => {
+  const pages = [
+    '{"items":[{"id":1},{"id":2,"\\u0069d":3}],"paging":{"next":"private"}}',
+    '{"items":[{"id":1}],"paging":{"next":"private","next":null}}',
+  ];
+  const requests = [];
+  const url = await server(t, (req, res) => {
+    requests.push(req.url);
+    res.end(pages.shift());
+  });
+  for (let i = 0; i < 2; i++) {
+    const stream = httpSource({ ...cursor, url })({ signal: new AbortController().signal });
+    await assert.rejects(stream.next(), { code: 'HTTP', message: 'Http: Duplicate JSON field' });
+  }
+  assert.deepEqual(requests, ['/items', '/items']);
+});
+
 test('Http cursor paging encodes tokens and stops on a missing or unchanged cursor', async (t) => {
   const requests = [];
   const url = await server(t, (req, res) => {

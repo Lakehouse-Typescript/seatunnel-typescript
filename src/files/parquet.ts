@@ -1,12 +1,11 @@
 import { open } from 'node:fs/promises';
-import { TransformStream } from 'node:stream/web';
+import { columnarWriter, timestamp, timeTicks, type Start } from './columnar.js';
 import type { ParquetField, ParquetFileLayout, ParquetType, RangeFile } from 'parquet-typescript';
-import { failure, SeaTunnelError } from '../errors.js';
+import { SeaTunnelError } from '../errors.js';
 import type { Column, DataType } from '../schema.js';
-import type { Options, Row, Writer } from '../types.js';
+import type { Options, Row } from '../types.js';
 import { integer } from '../values.js';
 import { fail, fileSchema, invalid, option } from './options.js';
-import type { stage } from './stage.js';
 
 async function loadParquet() {
   try {
@@ -21,15 +20,6 @@ async function loadParquet() {
 }
 
 type Tree = ParquetFileLayout['tree'];
-
-function timestamp(value: bigint, digits: number, utc: boolean) {
-  const perSecond = 10n ** BigInt(digits);
-  const fraction = ((value % perSecond) + perSecond) % perSecond;
-  const seconds = (value - fraction) / perSecond;
-  const prefix = new Date(Number(seconds) * 1000).toISOString().slice(0, -5);
-  const suffix = String(fraction).padStart(digits, '0').replace(/0+$/, '');
-  return prefix + (suffix ? '.' + suffix : '') + (utc ? 'Z' : '');
-}
 
 // The peer exposes logical times as integer counts. Use the physical layout to recover
 // units and UTC adjustment even when the source schema is inferred.
@@ -153,25 +143,7 @@ function encode(type: DataType, value: unknown, nanos: boolean): unknown {
     case 'time':
     case 'timestamp':
     case 'timestamp_tz': {
-      const text = String(value);
-      const parts =
-        /^(\d{2}:\d{2}:\d{2}|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?$/.exec(text);
-      if (!parts || (parts[3] && type.kind !== 'timestamp_tz'))
-        fail('expected a local timestamp or timestamp_tz for an offset');
-      const fraction = (parts[2] ?? '').replace(/0+$/, '');
-      const digits = nanos && type.kind !== 'time' ? 9 : 6;
-      if (fraction.length > digits)
-        fail(
-          type.kind === 'time'
-            ? 'Parquet time supports microsecond precision'
-            : 'For timestamps beyond microsecond precision, set parquet_timestamp_unit = "nanos"',
-        );
-      const iso = (type.kind === 'time' ? '1970-01-01T' : '') + parts[1] + (parts[3] ?? 'Z');
-      const ticks =
-        BigInt(Date.parse(iso)) * (digits === 9 ? 1_000_000n : 1000n) +
-        BigInt(fraction.padEnd(digits, '0'));
-      if (BigInt.asIntN(64, ticks) !== ticks) fail('Parquet timestamp exceeds the signed 64-bit range');
-      return ticks;
+      return timeTicks(type.kind, value, nanos, 'Parquet');
     }
     case 'array':
       return (value as unknown[]).map((v) => encode(type.element, v, nanos));
@@ -187,9 +159,6 @@ function encode(type: DataType, value: unknown, nanos: boolean): unknown {
 function encodeRow(columns: readonly Column[], row: Row, nanos: boolean): Row {
   return Object.fromEntries(columns.map(({ name, type }) => [name, encode(type, row[name], nanos)]));
 }
-
-type Output = Awaited<ReturnType<typeof stage>>;
-type Start = (output: Output) => Writer;
 
 export function parquetSink(
   options: Options,
@@ -221,56 +190,13 @@ export function parquetSink(
   const writeOptions = { batchRows, compression } as const;
   return async (signal) => {
     const { writeParquetStream } = await loadParquet();
-    return (output) => {
-      // A zero-buffer readable side makes each write wait for demand from the encoder.
-      const input = new TransformStream<Row, Row>();
-      const feed = input.writable.getWriter();
-      let error: SeaTunnelError | undefined;
-      let nonempty = false;
-      async function pump() {
-        try {
-          const chunks = writeParquetStream(fields, input.readable, { signal, ...writeOptions });
-          for await (const chunk of chunks) await output.writeBytes(chunk, nonempty);
-        } catch (cause) {
-          error = failure('FILE', 'Parquet encoding', cause);
-          await feed.abort(error).catch(() => {});
-        }
-      }
-      const completion = pump();
-      async function stop() {
-        await feed.abort().catch(() => {});
-        await completion;
-      }
-      return {
-        async write(row) {
-          signal.throwIfAborted();
-          if (error) throw error;
-          try {
-            const value = encodeRow(columns, schema.convert(row), nanos);
-            nonempty = true;
-            await feed.write(value);
-          } catch (cause) {
-            throw error ?? failure('FILE', 'Parquet write', cause);
-          }
-        },
-        async prepare() {
-          await feed.close().catch((cause) => {
-            throw error ?? failure('FILE', 'Parquet close', cause);
-          });
-          await completion;
-          if (error) throw error;
-          await output.prepare();
-        },
-        commit: output.commit,
-        async abort() {
-          await stop();
-          await output.abort();
-        },
-        async close() {
-          await stop();
-          await output.close();
-        },
-      };
-    };
+    return (output) =>
+      columnarWriter(
+        output,
+        signal,
+        'Parquet',
+        (row) => encodeRow(columns, schema.convert(row), nanos),
+        (rows) => writeParquetStream(fields, rows, { signal, ...writeOptions }),
+      );
   };
 }

@@ -4,10 +4,21 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream';
 import { parse } from 'csv-parse';
 import { SeaTunnelError } from '../errors.js';
+import { readArrow } from './arrow.js';
 import { readParquet } from './parquet.js';
-import type { Context, Options, Row } from '../types.js';
+import { Change, type Context, type Options, type Row } from '../types.js';
 import { parseJson } from '../values.js';
-import { columns, common, fail, fileSchema, flag, invalid, option, project } from './options.js';
+import {
+  columns,
+  common,
+  fail,
+  fileSchema,
+  flag,
+  invalid,
+  option,
+  project,
+  rowKindColumn,
+} from './options.js';
 
 async function* files(path: string, recursive: boolean, signal: AbortSignal): AsyncGenerator<string> {
   signal.throwIfAborted();
@@ -86,12 +97,13 @@ function parseObject(line: string): Row {
   return value as Row;
 }
 
-export function fileSource(options: Options): (ctx: Context) => AsyncIterable<Row> {
+export function fileSource(options: Options): (ctx: Context) => AsyncIterable<Row | Change> {
   const { path, format, delimiter, separator, nullValue, extension } = common(options, [
     'schema',
     'schema.fields',
     'schema.columns',
     'read_columns',
+    'row_kind_column',
     'skip_header_row_number',
     'csv_use_header_line',
     'recursive_file_scan',
@@ -104,9 +116,12 @@ export function fileSource(options: Options): (ctx: Context) => AsyncIterable<Ro
   if (format === 'parquet' && options.compress_codec !== undefined)
     invalid('Parquet reader detects compression from file metadata');
   const read = columns(options.read_columns, 'read_columns');
+  const kind = rowKindColumn(options, format, [...(schema?.names ?? []), ...(read ?? [])]);
+  if (format === 'arrow' && options.compress_codec !== undefined)
+    invalid('Arrow reader detects IPC compression automatically');
   const header = flag(options, 'csv_use_header_line');
   if (header && format !== 'csv') invalid('csv_use_header_line requires CSV');
-  if (read && !schema && !header && format !== 'json' && format !== 'parquet')
+  if (read && !schema && !header && format !== 'json' && format !== 'parquet' && format !== 'arrow')
     invalid('read_columns requires named columns');
   if (read && schema)
     for (const key of read) if (!schema.names.includes(key)) invalid(`unknown read_columns field ${key}`);
@@ -153,6 +168,16 @@ export function fileSource(options: Options): (ctx: Context) => AsyncIterable<Ro
             if (Object.hasOwn(selected, key)) fail(`partition column ${key} conflicts with a data column`);
           return { ...selected, ...extra };
         };
+        if (format === 'arrow') {
+          if (kind && Object.hasOwn(extra, kind))
+            fail('row_kind_column conflicts with partition column ' + kind);
+          for await (const { row, change } of readArrow(file, signal, schema ? undefined : read, kind)) {
+            record++;
+            const value = emit(row);
+            yield change ? new Change(value, change) : value;
+          }
+          continue;
+        }
         if (format === 'parquet') {
           for await (const row of readParquet(file, signal, schema ? undefined : read)) {
             record++;

@@ -171,7 +171,7 @@ test('JsonPath error policies apply per column before the row policy', () => {
   const option = { src_field: 'data', path: '$.id', dest_field: 'id', dest_type: 'int' };
   const build = (column, policy = 'FAIL') =>
     transforms.JsonPath({ columns: [{ ...option, ...column }], row_error_handle_way: policy });
-  for (const data of ['{bad', '{"id":"abc"}', {}, false]) {
+  for (const data of ['{bad', '{"id":"abc"}', '{"id":1,"id":2}', {}, false]) {
     assert.throws(() => build({})({ data }), runtime);
     assert.throws(() => build({ column_error_handle_way: 'FAIL' }, 'SKIP')({ data }), runtime);
     assert.deepEqual(build({ column_error_handle_way: 'SKIP' })({ data }), { data, id: null });

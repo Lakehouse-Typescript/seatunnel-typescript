@@ -118,6 +118,15 @@ test('JSON Lines preserves exact integers, nested values, own properties and nul
   assert.deepEqual(await read({ path: 'copy.jsonl' }), [{ nested: row.nested, id: row.id }]);
 });
 
+test('JSON Lines reports duplicate fields before projecting columns', async (t) => {
+  const { read, set } = await workspace(t);
+  await set('rows.jsonl', '{"id":1}\n{"id":2,"extra":{"x":1,"x":2}}\n');
+  await assert.rejects(read({ path: 'rows.jsonl', read_columns: ['id'] }), {
+    code: 'FILE',
+    message: /rows\.jsonl record 2: Duplicate JSON field$/,
+  });
+});
+
 test('JSON Lines preserves binary slices and nested bytes alongside literal Buffer-shaped data', async (t) => {
   const { write, read, get } = await workspace(t);
   const path = 'receipts.jsonl';

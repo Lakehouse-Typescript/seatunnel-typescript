@@ -9,7 +9,11 @@ const Exact = Decimal.clone({ precision: 80 });
 
 // The SELECT list is parsed before FROM binds the table alias. Resolve each type
 // once after binding, including the types of nested expressions.
-export function typed(read: Expr, hint: DataType | undefined | (() => DataType | undefined)): Expr {
+export function typed(
+  read: Expr,
+  hint: DataType | undefined | (() => DataType | undefined),
+  mode: 'expression' | 'selection' = 'expression',
+): Expr {
   function type(): DataType | undefined {
     if (typeof hint === 'function') hint = hint();
     return hint;
@@ -18,8 +22,13 @@ export function typed(read: Expr, hint: DataType | undefined | (() => DataType |
     (row: Row) => {
       const value = read(row);
       const output = type();
-      if (output?.kind === 'decimal' && value != null)
-        return exact(value).toFixed(output.scale, Decimal.ROUND_HALF_UP);
+      if (output?.kind === 'decimal' && value != null) {
+        const n = exact(value);
+        // Arithmetic may produce more whole digits than an operand's declared precision.
+        if (mode === 'selection' && !n.isZero() && n.e >= 38 - output.scale)
+          throw new SeaTunnelError('SQL', `Selected value exceeds DECIMAL(38,${output.scale})`);
+        return n.toFixed(output.scale, Decimal.ROUND_HALF_UP);
+      }
       return value;
     },
     { type },
@@ -32,6 +41,12 @@ export function floating(expr: Expr): boolean {
 }
 
 const numericOrder = ['tinyint', 'smallint', 'int', 'bigint', 'float', 'double', 'decimal'];
+const integerDigits = new Map([
+  ['tinyint', 3],
+  ['smallint', 5],
+  ['int', 10],
+  ['bigint', 19],
+]);
 
 export function commonType(expressions: Expr[]): DataType | undefined {
   let result: DataType | undefined;
@@ -53,6 +68,32 @@ export function commonType(expressions: Expr[]): DataType | undefined {
     }
   }
   return result;
+}
+
+// A selection can return any branch unchanged. Reserve room for the widest
+// whole part as well as the largest scale, even when they come from different branches.
+function selectionType(expressions: Expr[]): DataType | undefined {
+  let whole = 0;
+  let approximate = false;
+  for (const expression of expressions) {
+    const type = expression.type?.();
+    // An untyped column may hold text. Keep the selected value in its original form.
+    if (!type) return;
+    if (type.kind === 'double' || type.kind === 'float') approximate = true;
+    const digits =
+      type.kind === 'decimal' ? type.precision - type.scale : (integerDigits.get(type.kind) ?? 0);
+    whole = Math.max(whole, digits);
+  }
+  const result = commonType(expressions);
+  if (result?.kind !== 'decimal') return result;
+  // Floating branches have no fixed scale. Keep their numbers and the exact
+  // decimal branch's text, using numeric comparisons for either representation.
+  if (approximate) return { kind: 'double' };
+  return { kind: 'decimal', precision: Math.min(38, whole + result.scale), scale: result.scale };
+}
+
+export function selection(read: Expr, branches: Expr[]): Expr {
+  return typed(read, () => selectionType(branches), 'selection');
 }
 
 export function field(row: unknown, key: string) {
@@ -95,7 +136,9 @@ export function compare(op: string, row: Row, left: Expr, right: Expr, a = left(
     typeof a === 'string' &&
     typeof b === 'string' &&
     left.type?.()?.kind !== 'decimal' &&
-    right.type?.()?.kind !== 'decimal'
+    right.type?.()?.kind !== 'decimal' &&
+    !floating(left) &&
+    !floating(right)
   )
     order = a < b ? -1 : a > b ? 1 : 0;
   else if (typeof a === 'boolean' && typeof b === 'boolean') order = Number(a) - Number(b);
@@ -231,22 +274,13 @@ const signatures: Record<string, [number, number, (...args: unknown[]) => unknow
 
 export function call(name: string, args: Expr[]): Expr {
   if ((name === 'COALESCE' && args.length) || (name === 'IFNULL' && args.length === 2)) {
-    return typed(
-      (row) => {
-        for (const fn of args) {
-          const value = fn(row);
-          if (value != null) return value;
-        }
-        return null;
-      },
-      () => {
-        for (const arg of args) {
-          const type = arg.type?.();
-          if (type?.kind !== 'null') return type;
-        }
-        return { kind: 'null' };
-      },
-    );
+    return selection((row) => {
+      for (const fn of args) {
+        const value = fn(row);
+        if (value != null) return value;
+      }
+      return null;
+    }, args);
   }
   if (name === 'NULLIF' && args.length === 2)
     return typed((row) => {
@@ -254,10 +288,7 @@ export function call(name: string, args: Expr[]): Expr {
       return compare('=', row, args[0]!, args[1]!, a) ? null : a;
     }, args[0]!.type);
   if (name === 'IF' && args.length === 3)
-    return typed(
-      (row) => (truth(args[0]!(row)) ? args[1]!(row) : args[2]!(row)),
-      () => commonType(args.slice(1)),
-    );
+    return selection((row) => (truth(args[0]!(row)) ? args[1]!(row) : args[2]!(row)), args.slice(1));
   if (name === 'SUBSTR') name = 'SUBSTRING';
   if (name === 'CEILING') name = 'CEIL';
   const signature = signatures[name];

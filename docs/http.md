@@ -34,7 +34,8 @@ reader requests the next page after the current page's rows reach their consumer
 - `format = json` reads a JSON object as one row or an array of objects as several rows. Use `content_field`
   to select a nested object or array with a [JSON path](transforms.md). Supply `schema` or `schema.fields`
   to select and convert columns. Omit the schema to preserve the original fields, including large integer
-  IDs.
+  IDs. The reader checks that each object has distinct field names across the full page before emitting the
+  first row. Separate objects can use the same names.
 - HTTP 204 and 205 finish the source with zero additional rows.
 
 ## Send a request

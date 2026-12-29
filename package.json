@@ -64,6 +64,7 @@
   },
   "devDependencies": {
     "@types/node": ">=22.15",
+    "arrow-typescript": ">=0.1.0",
     "parquet-typescript": ">=0.3",
     "prettier": ">=3",
     "typescript": ">=5.9"
@@ -74,9 +75,13 @@
     "proseWrap": "always"
   },
   "peerDependencies": {
+    "arrow-typescript": ">=0.1.0",
     "parquet-typescript": ">=0.3"
   },
   "peerDependenciesMeta": {
+    "arrow-typescript": {
+      "optional": true
+    },
     "parquet-typescript": {
       "optional": true
     }

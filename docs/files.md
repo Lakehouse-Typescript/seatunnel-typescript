@@ -1,7 +1,8 @@
 # Local files
 
-Use `LocalFile` to read files and directory trees. Choose UTF-8 CSV, text, JSON Lines or Apache Parquet. A
-local path resolves against the job's base directory. A `file:` URL identifies an absolute path.
+Use `LocalFile` to read files and directory trees. Choose UTF-8 CSV, text, JSON Lines, Apache Arrow IPC
+streams or Apache Parquet. A local path resolves against the job's base directory. A `file:` URL identifies
+an absolute path.
 
 ## Convert a CSV file to JSON Lines
 
@@ -59,6 +60,70 @@ schema sets field order and types. Use `schema.columns` for defaults and nullabi
   strings for exact decimal values. Integer literals retain full precision. The writer stores Node.js
   Buffers and Uint8Arrays as Base64 strings. Use a `bytes` field to read them back as Uint8Arrays.
 
+## Exchange Arrow IPC streams
+
+Install the Arrow peer for jobs that exchange record batches with other tools.
+
+```sh
+npm install arrow-typescript
+```
+
+This job writes a single IPC stream to `orders.arrows`. Run it again to replace the previous stream.
+
+```hocon
+source {
+  Memory {
+    rows = [
+      { id = "9007199254740993", amount = "1234567890123456.7890", city = "Zürich" },
+      { id = "9007199254740994", amount = "-23.0001", city = null }
+    ]
+  }
+}
+sink {
+  LocalFile {
+    path = "orders.arrows"
+    data_save_mode = "DROP_DATA"
+    schema.fields = { id = bigint, amount = "decimal(20,4)", city = string }
+    arrow_batch_rows = 1
+    row_kind_column = "_change"
+  }
+}
+```
+
+The sink uses `schema.fields` or `schema.columns` to set the wire types. Each file has one schema, record
+batches of up to `arrow_batch_rows` rows (4096 by default) and an end marker. The writer waits for the
+staged file between batches. Choose `none` (default), `lz4` or `zstd` for `compress_codec`.
+
+Read the result with this second job. The Arrow reader infers types and compression from the stream.
+`read_columns` selects fields in the requested order. Supply a source schema to apply SeaTunnel conversions
+and defaults before projection.
+
+```hocon
+source {
+  LocalFile {
+    path = "orders.arrows"
+    read_columns = ["id", "amount"]
+    row_kind_column = "_change"
+  }
+}
+transform { RowKindExtractor { transform_type = "FULL" } }
+sink { Console {} }
+```
+
+For change data capture, set `row_kind_column` on both ends. Reserve a distinct field outside the data
+schema. The sink adds a required UTF-8 column containing `INSERT`, `UPDATE_BEFORE`, `UPDATE_AFTER` or
+`DELETE`. The reader restores that value as event metadata, including when projecting data columns.
+`RowKindExtractor` in this example makes the change visible in the console.
+
+Arrow `int64` maps to JavaScript `bigint`, decimals to exact strings and binary to `Uint8Array`. Arrays,
+nested rows and string-keyed maps retain their structure and nulls. Use `timestamp` for local wall time and
+`timestamp_tz` for instants normalized to UTC. Times and timestamps default to microseconds. Set
+`arrow_timestamp_unit = "nanos"` for nanosecond precision within the signed 64-bit range.
+
+For directories, set `file_format_type = "arrow"` on both ends. Each appended part is an independent stream.
+Each file holds exactly one stream. SeaTunnel checks that the end marker coincides with the end of the file
+before committing downstream files, including when using earlier Arrow peers.
+
 ## Stream Parquet
 
 Install the optional Parquet peer in the application running the job.
@@ -104,9 +169,10 @@ accepting the next batch. The default `compress_codec` is `snappy`. Other choice
 ## Write and rerun
 
 A directory receives one new `part-<uuid>.<extension>` file per nonempty run. Use `filename_extension` to
-set its suffix. A path ending in `.csv`, `.txt`, `.text`, `.json`, `.jsonl`, `.ndjson` or `.parquet` selects
-a single file and infers its format. Set `path_type` to `file` or `directory` to override that choice.
-`file_format_type` overrides format inference and defaults to CSV for other paths.
+set its suffix. A path ending in `.csv`, `.txt`, `.text`, `.json`, `.jsonl`, `.ndjson` `.arrows`,
+`.arrowstream` or `.parquet` selects a single file and infers its format. Set `path_type` to `file` or
+`directory` to override that choice. `file_format_type` overrides format inference and defaults to CSV for
+other paths.
 
 | `data_save_mode`         | File                                              | Directory                                                                               |
 | ------------------------ | ------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -114,9 +180,8 @@ a single file and infers its format. Set `path_type` to `file` or `directory` to
 | `DROP_DATA`              | Replace the file, including with an empty result. | Replace all generated parts. Use a dedicated directory containing only generated parts. |
 | `ERROR_WHEN_DATA_EXISTS` | Require an absent or empty file.                  | Require an absent or empty directory.                                                   |
 
-Directories and text-based files default to `APPEND_DATA`. A single Parquet file defaults to
-`ERROR_WHEN_DATA_EXISTS`. Use `DROP_DATA` to refresh that file or a directory to append complete Parquet
-parts.
+Directories and text-based files default to `APPEND_DATA`. A single Arrow stream or Parquet file defaults to
+`ERROR_WHEN_DATA_EXISTS`. Use `DROP_DATA` to refresh that file or a directory to append complete parts.
 
 Use `schema_save_mode = "ERROR_WHEN_SCHEMA_NOT_EXIST"` to require an existing destination. The default
 creates missing directories. Set `create_empty_file_when_no_data = true` to produce an empty file for an

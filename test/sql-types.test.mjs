@@ -209,6 +209,159 @@ test('SQL resolves nullable decimal values in COALESCE and CASE before division'
   assert.deepEqual(result, { a: '2.50', b: '2.50', c: null, d: null });
 });
 
+test('fallbacks use a common numeric type and evaluate only the selected values', async () => {
+  const result = await select(
+    { qty: 'int', rate: 'double', price: 'decimal(12,2)' },
+    [
+      { qty: null, rate: 5, price: '9.00' },
+      { qty: 7, rate: 5, price: '12.00' },
+    ],
+    `
+    SELECT COALESCE(NULL, qty, rate) / 2 AS half,
+           IFNULL(qty, rate) / 2 AS alternate,
+           IFNULL(qty, price) < '10' AS underTen,
+           COALESCE(qty, IFNULL(rate, 1 / 0), 1 / 0) / 2 AS nested,
+           IFNULL(5, 1.0 / 0) / 2 AS lazy,
+           COALESCE(qty, 5) / 2 AS integral
+    FROM sales`,
+  );
+  assert.deepEqual(result, [
+    { half: 2.5, alternate: 2.5, underTen: true, nested: 2.5, lazy: 2.5, integral: 2 },
+    { half: 3.5, alternate: 3.5, underTen: true, nested: 3.5, lazy: 2.5, integral: 3 },
+  ]);
+});
+
+test('numeric selections keep the whole and fractional digits required by every branch', async () => {
+  const columns = new Map([
+    ['amount', { kind: 'decimal', precision: 18, scale: 2 }],
+    ['rate', { kind: 'decimal', precision: 6, scale: 4 }],
+  ]);
+  const query = `SELECT COALESCE(amount, rate) AS a, IFNULL(rate, amount) AS b,
+    IF(amount IS NULL, rate, amount) AS c, CASE WHEN amount IS NULL THEN rate ELSE amount END AS d,
+    CASE WHEN TRUE THEN COALESCE(rate, amount) END AS e FROM sales`;
+  const project = sql({ query }, ['sales'], columns, true);
+  for (const name of ['a', 'b', 'c', 'd', 'e']) {
+    assert.deepEqual(project.outputTypes.get(name), { kind: 'decimal', precision: 20, scale: 4 });
+  }
+  for (const [row, expected] of [
+    [{ amount: null, rate: '9.1234' }, '9.1234'],
+    [{ amount: '9007199254740993.12', rate: null }, '9007199254740993.1200'],
+    [{ amount: null, rate: null }, null],
+  ]) {
+    assert.deepEqual(await project(row), {
+      a: expected,
+      b: expected,
+      c: expected,
+      d: expected,
+      e: expected,
+    });
+  }
+});
+
+test('SQL keeps fallback types through aliases, field mapping and later filters', async () => {
+  const { outputs } = await runJob({
+    source: {
+      Memory: {
+        schema: { fields: { qty: 'int', rate: 'float', price: 'decimal(22,4)' } },
+        rows: [
+          { qty: null, rate: 5, price: '9.1234' },
+          { qty: 11, rate: 5, price: '9.1234' },
+        ],
+        plugin_output: 'sales',
+      },
+    },
+    transform: [
+      {
+        plugin_name: 'Sql',
+        query: 'SELECT IFNULL(qty, rate) AS x, COALESCE(qty, price) AS y FROM sales',
+        plugin_output: 'priced',
+      },
+      { plugin_name: 'FieldMapper', field_mapper: { x: 'units', y: 'amount' }, plugin_output: 'items' },
+      { plugin_name: 'Sql', query: "SELECT units / 2 AS half, amount FROM items WHERE amount < '10'" },
+    ],
+    sink: { Memory: {} },
+  });
+  assert.deepEqual(outputs.result, [{ half: 2.5, amount: '9.1234' }]);
+});
+
+test('decimal fallbacks preserve large integers and accept dynamic text columns', async () => {
+  const project = sql(
+    {
+      query: `SELECT COALESCE(qty, price) AS cost, IFNULL(label, price) AS label,
+                     COALESCE(label, 5.0) < 'xyz' AS lexical FROM sales`,
+    },
+    ['sales'],
+    new Map([
+      ['qty', { kind: 'bigint' }],
+      ['price', { kind: 'decimal', precision: 6, scale: 4 }],
+    ]),
+  );
+  assert.deepEqual(project.outputTypes.get('cost'), { kind: 'decimal', precision: 23, scale: 4 });
+  assert.deepEqual(await project({ qty: 9223372036854775807n, price: '9.1234', label: 'free' }), {
+    cost: '9223372036854775807.0000',
+    label: 'free',
+    lexical: true,
+  });
+});
+
+test('floating selections preserve the chosen value and compare decimal text numerically', async () => {
+  const query = `SELECT COALESCE(rate, price) AS a, IFNULL(rate, price) AS b,
+    IF(price IS NULL, rate, price) AS c, CASE WHEN rate IS NULL THEN price ELSE rate END AS d
+    FROM sales`;
+  const rows = [
+    { rate: 1.23456, price: null },
+    { rate: null, price: '9.00' },
+    { rate: null, price: '9007199254740993.25' },
+  ];
+  const { outputs } = await runJob({
+    source: {
+      Memory: {
+        schema: { fields: { rate: 'double', price: 'decimal(20,2)' } },
+        rows,
+        plugin_output: 'sales',
+      },
+    },
+    transform: [
+      { plugin_name: 'Sql', query, plugin_output: 'mixed' },
+      { plugin_name: 'Sql', query: "SELECT *, a < '10' AS small FROM mixed" },
+    ],
+    sink: { Memory: {} },
+  });
+  assert.deepEqual(
+    outputs.result,
+    rows.map(({ rate, price }, i) => {
+      const v = rate ?? price;
+      return { a: v, b: v, c: v, d: v, small: i < 2 };
+    }),
+  );
+});
+
+test('fixed selections preserve scale up to 38 digits and report an overflowing chosen value', async () => {
+  const project = sql(
+    { query: 'SELECT COALESCE(rate, amount) AS result FROM sales' },
+    ['sales'],
+    new Map([
+      ['rate', { kind: 'decimal', precision: 38, scale: 4 }],
+      ['amount', { kind: 'decimal', precision: 38, scale: 0 }],
+    ]),
+  );
+  assert.deepEqual(project.outputTypes.get('result'), { kind: 'decimal', precision: 38, scale: 4 });
+  const large = '9'.repeat(38);
+  assert.deepEqual(await project({ rate: '1.2345', amount: large }), { result: '1.2345' });
+  assert.deepEqual(await project({ rate: null, amount: '9'.repeat(34) }), {
+    result: '9'.repeat(34) + '.0000',
+  });
+  assert.throws(() => project({ rate: null, amount: large }), /decimal\(38,4\)/i);
+  const [computed] = await select(
+    { qty: 'int' },
+    [{ qty: 10 }],
+    `SELECT COALESCE(CAST(500 AS DECIMAL(5,2)) * qty, NULL) AS total,
+            IFNULL(1234567890123456, CAST(0 AS DECIMAL(5,2))) AS largeId
+     FROM sales`,
+  );
+  assert.deepEqual(computed, { total: '5000.00', largeId: '1234567890123456.00' });
+});
+
 test('qualified stars select the input table or its alias and preserve schema order', async () => {
   const columns = new Map([
     ['id', { kind: 'int' }],

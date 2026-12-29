@@ -62,6 +62,7 @@ try {
   const library = join(cwd, 'node_modules', 'seatunnel-typescript');
   assert.equal(consumer.resolve('seatunnel-typescript'), join(library, 'dist/index.js'));
   assert.equal(consumer.resolve('seatunnel-typescript/errors'), join(library, 'dist/errors.js'));
+  assert.throws(() => consumer.resolve('arrow-typescript'), { code: 'MODULE_NOT_FOUND' });
   assert.throws(() => consumer.resolve('parquet-typescript'), { code: 'MODULE_NOT_FOUND' });
   run(
     process.execPath,
@@ -69,10 +70,14 @@ try {
     '--eval',
     `
     import assert from 'node:assert/strict';
-    import { SeaTunnelError, pipeline, planJob } from 'seatunnel-typescript';
+    import { SeaTunnelError, pipeline, planJob, runJob } from 'seatunnel-typescript';
     import { SeaTunnelError as ExportedError } from 'seatunnel-typescript/errors';
     assert.equal(SeaTunnelError, ExportedError);
     assert.throws(()=>planJob({}),ExportedError);
+    await assert.rejects(runJob({
+      source: {Memory: {rows: [{id:1}]}},
+      sink: {LocalFile: {path:'optional.arrows',schema:{fields:{id:'int'}}}},
+    }), /npm install arrow-typescript/);
     assert.deepEqual(await pipeline([{id:1}]).map(row=>({id:row.id+1})).collect(),[{id:2}]);
   `,
   );

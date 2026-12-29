@@ -219,7 +219,8 @@ export function httpSource(options: Options): Source {
       try {
         data = parseJson(text);
         content = select ? select(data) : data;
-      } catch {
+      } catch (error) {
+        if (error instanceof SeaTunnelError && error.code === 'ROW') fail(error.message);
         fail('Expected valid JSON matching content_field');
       }
       // Capture the cursor before a downstream transform can mutate the selected row.

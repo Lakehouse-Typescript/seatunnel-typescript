@@ -11,6 +11,7 @@ import {
   floating,
   like,
   negate,
+  selection,
   truth,
   typed,
   type Expr,
@@ -395,9 +396,9 @@ class Query {
       this.expect('THEN');
       cases.push([predicate, this.expression()]);
     } while (this.keyword === 'WHEN');
-    const fallback = this.take('ELSE') ? this.expression() : () => null;
+    const fallback = this.take('ELSE') ? this.expression() : typed(() => null, { kind: 'null' });
     this.expect('END');
-    return typed(
+    return selection(
       (row) => {
         const value = base?.(row);
         for (const [when, then] of cases) {
@@ -405,7 +406,7 @@ class Query {
         }
         return fallback(row);
       },
-      () => commonType([...cases.map(([, then]) => then), fallback]),
+      [...cases.map(([, then]) => then), fallback],
     );
   }
 }

@@ -26,6 +26,28 @@ test('integer widths reject overflow and preserve signed 64-bit endpoints', () =
   assert.throws(() => stringifyJson({ n: Infinity }), /Non-finite/);
 });
 
+test('JSON checks decoded field names within each object', () => {
+  for (const token of [
+    '{"id":1,"id":2}',
+    '{"":1,"":2}',
+    '{"items":[{"id":1,"\\u0069d":2}]}',
+    '{"items":[{"a":{"id":1},"a":{}}]}',
+    '{"__proto__":1,"__proto__":2}',
+    '{"😀":1,"\\ud83d\\ude00":2}',
+  ]) {
+    assert.throws(() => parseJson(token), { code: 'ROW', message: 'Duplicate JSON field' });
+  }
+  const value = {
+    '': 'a:b,"quoted"\\',
+    'a:"b': [{ id: 1 }, { id: 9007199254740993n, nested: { id: null } }],
+    ['__proto__']: ['":,', {}, [], true],
+  };
+  assert.deepEqual(parseJson(stringifyJson(value)), value);
+  assert.deepEqual(parseJson('[{"x":1},{"\\u0078":2}]'), [{ x: 1 }, { x: 2 }]);
+  assert.equal(parseJson('"a:b,c"'), 'a:b,c');
+  assert.throws(() => parseJson('{"id":1,}'), SyntaxError);
+});
+
 test('decimal scale, booleans, bytes, numbers and timestamps are strict', () => {
   assert.equal(
     convert('DECIMAL(38, 8)', '123456789012345678901234567890.12345678'),

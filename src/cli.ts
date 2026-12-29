@@ -10,6 +10,7 @@ import { stringifyJson } from './values.js';
 
 const help = `Run a local SeaTunnel job
 
+Usage:
   seatunnel-ts --config job.conf [-i key=value] [--metrics]
   seatunnel-ts --check --config job.json
   seatunnel-ts --explain --config job.conf
@@ -22,7 +23,10 @@ const help = `Run a local SeaTunnel job
       --metrics            Write run metrics to standard error.
   -m, --mode local         Select local execution.
   -h, --help               Print usage.
-  -v, --version            Print the installed version.`;
+  -v, --version            Print the installed version.
+
+Example:
+  seatunnel-ts --check --config job.conf -i region=eu`;
 
 async function main() {
   const { values: args } = parseArgs({
@@ -90,6 +94,10 @@ async function main() {
 
 main().catch((error: unknown) => {
   const code = error instanceof SeaTunnelError ? error.code : 'CLI';
-  console.error('[' + code + '] ' + (error instanceof Error ? error.message : String(error)));
+  let message = error instanceof Error ? error.message : String(error);
+  if (error instanceof TypeError && 'code' in error && String(error.code).startsWith('ERR_PARSE_ARGS_')) {
+    message = `${message.split('. To specify a positional argument')[0]}\nRun seatunnel-ts --help for usage.`;
+  }
+  console.error('[' + code + ']', message);
   process.exitCode = code === 'CANCELLED' ? 130 : code === 'CONFIG' || code === 'CLI' ? 2 : 1;
 });
