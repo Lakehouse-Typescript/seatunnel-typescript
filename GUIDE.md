@@ -118,6 +118,10 @@ the saved prefix, then sends only new rows downstream. A changed prefix, shorter
 signature produces a `CHECKPOINT` error. Keep the output table and checkpoint metadata together. Replaying a
 long prefix takes time proportional to the rows already processed and uses constant memory.
 
+The typed checkpoint format tracks value types in source rows and plugin settings. Keep the same input field
+order across restarts. When upgrading from the earlier JSON format, replay into a fresh destination under a
+new job name. See [SQLite recovery and upgrades](docs/jdbc.md#upgrade-a-checkpointed-job).
+
 The engine checks the elapsed interval in milliseconds after each input row. The local `checkpoint.rows`
 option adds a row-count threshold. Either threshold and the end of input publish pending progress. A failure
 rolls back the active interval. For a single transaction over a full refresh, omit both options.

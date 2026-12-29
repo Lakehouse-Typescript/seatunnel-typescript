@@ -56,7 +56,8 @@ schema sets field order and types. Use `schema.columns` for defaults and nullabi
   layout. CSV and text with a schema read fields in schema order. With both schema and CSV header inference
   omitted, a line becomes a single `content` field.
 - JSON Lines uses one object per line. An optional schema selects fields and converts values. Use decimal
-  strings for exact decimal values. Integer literals retain full precision.
+  strings for exact decimal values. Integer literals retain full precision. The writer stores Node.js
+  Buffers and Uint8Arrays as Base64 strings. Use a `bytes` field to read them back as Uint8Arrays.
 
 ## Stream Parquet
 
@@ -86,8 +87,14 @@ decoded values before projection.
 Every Parquet sink uses an explicit `schema.fields` or `schema.columns`. Supported types include `boolean`,
 `tinyint`, `smallint`, `int`, `bigint`, `float`, `double`, `decimal(p,s)`, `string`, `bytes`, `date`,
 `time`, `timestamp`, `timestamp_tz`, arrays, nested rows and string-keyed maps. The writer uses microsecond
-precision for times and timestamps, and stores `timestamp_tz` as UTC. Integers of 64 bits map to JavaScript
-`bigint` and decimals map to fixed-scale strings.
+precision by default and stores `timestamp_tz` as UTC. Integers of 64 bits map to JavaScript `bigint` and
+decimals map to fixed-scale strings.
+
+For event histories with several changes in a microsecond, set `parquet_timestamp_unit = "nanos"` on the
+sink. This selects nanoseconds for every `timestamp` and `timestamp_tz` field, including nested fields. Use
+dates from 1677-09-21T00:12:43.145224192 through 2262-04-11T23:47:16.854775807 at this precision. The
+default `"micros"` supports a wider date range. Time-of-day fields use microseconds for writes. The reader
+follows each file's units, including nanosecond times with a peer that supports `time_ns`.
 
 The default `parquet_batch_rows` is 4096. Smaller batches can reduce memory use for wide records. The writer
 keeps an encoding batch and footer metadata, and waits for each chunk to reach the staged file before

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
@@ -28,6 +29,64 @@ function tableName(value: unknown): string {
 
 function quote(name: string) {
   return '"' + name.replaceAll('"', '""') + '"';
+}
+
+const mutations = ['INSERT', 'UPDATE', 'DELETE'] as const;
+
+function guardName(id: string, action: string) {
+  return '__seatunnel_' + id + '_' + action;
+}
+
+// A committed position only describes the table that received those rows.
+// SQLite removes its triggers on DROP TABLE, even on same-name replacement.
+// Writes from this job clear the dirty flag atomically with their new offset.
+function watchTable(db: DatabaseSync, table: string) {
+  const id = randomUUID();
+  // A drop followed by an identical ADD can restore the original schema text
+  // while losing the column's data. Keep an SQLite dependency on each column.
+  // WHERE 0 lets SQLite validate the names without fetching the row values.
+  const columns = db
+    .prepare(`PRAGMA table_xinfo(${table})`)
+    .all()
+    .map((column) => 'NEW.' + quote(String(column.name)))
+    .join(', ');
+  for (const action of mutations) {
+    db.exec(`CREATE TRIGGER ${quote(guardName(id, action))} AFTER ${action} ON ${table}
+      BEGIN
+        ${action === 'UPDATE' ? 'SELECT ' + columns + ' WHERE 0;' : ''}
+        UPDATE ${checkpoints} SET dirty = 1 WHERE guard = '${id}' AND dirty = 0;
+      END`);
+  }
+  return id;
+}
+
+function tableDefinition(db: DatabaseSync, name: string) {
+  const sql = db
+    .prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=? COLLATE NOCASE")
+    .get(name)?.sql;
+  if (typeof sql !== 'string')
+    throw new SeaTunnelError('CHECKPOINT', 'Restore the checkpointed table ' + name);
+  return sql;
+}
+
+function checkTable(db: DatabaseSync, name: string, guard: string | null, definition: string | null) {
+  const markers = db
+    .prepare(
+      "SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name=? COLLATE NOCASE AND name GLOB '__seatunnel_*'",
+    )
+    .all(name);
+  if (guard === null) {
+    // An existing marker also protects against a lost checkpoint row or a renamed job.
+    if (markers.length || definition !== null)
+      throw new SeaTunnelError('CHECKPOINT', 'Restore the matching checkpoint for ' + name);
+    return;
+  }
+  if (
+    markers.length !== mutations.length ||
+    !mutations.every((action) => markers.some((row) => row.name === guardName(guard, action))) ||
+    definition !== tableDefinition(db, name)
+  )
+    throw new SeaTunnelError('CHECKPOINT', 'Restore the original checkpointed table ' + name);
 }
 
 export function jdbcSource(options: Options): Source {
@@ -216,6 +275,8 @@ export function jdbcSink(options: Options): Sink {
     }
 
     let restoredOffset = 0;
+    let guard: string | null = null;
+    let definition: string | null = null;
     let remove: StatementSync | undefined;
     let write: ReturnType<typeof makeStatements> | undefined;
     const writer: Writer = {
@@ -263,37 +324,82 @@ export function jdbcSink(options: Options): Sink {
           );
         }
         db.exec(
-          `CREATE TABLE IF NOT EXISTS ${checkpoints} (name TEXT PRIMARY KEY, signature TEXT NOT NULL, offset INTEGER NOT NULL, digest TEXT NOT NULL)`,
+          `CREATE TABLE IF NOT EXISTS ${checkpoints} (name TEXT PRIMARY KEY, signature TEXT NOT NULL,
+           offset INTEGER NOT NULL, digest TEXT NOT NULL, guard TEXT, definition TEXT, dirty INTEGER NOT NULL DEFAULT 0)`,
         );
+        // A new job can share a database with earlier checkpoint formats.
+        if (
+          !db
+            .prepare(`PRAGMA table_info(${checkpoints})`)
+            .all()
+            .some((column) => column.name === 'guard')
+        ) {
+          db.exec(`ALTER TABLE ${checkpoints} ADD COLUMN guard TEXT;
+            ALTER TABLE ${checkpoints} ADD COLUMN definition TEXT;
+            ALTER TABLE ${checkpoints} ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0`);
+        }
+        db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS __seatunnel_guard ON ${checkpoints}(guard)`);
         const saved = db
-          .prepare(`SELECT signature, offset, digest FROM ${checkpoints} WHERE name = ?`)
+          .prepare(
+            `SELECT signature, offset, digest, guard, definition, dirty FROM ${checkpoints} WHERE name = ?`,
+          )
           .get(job);
-        if (!saved) return null;
+        if (!saved) {
+          checkTable(db, name, null, null);
+          return null;
+        }
         if (saved.signature !== signature)
-          throw new SeaTunnelError('CHECKPOINT', 'Checkpoint signature no longer matches the job');
+          throw new SeaTunnelError(
+            'CHECKPOINT',
+            'Checkpoint signature changed. Check the job and checkpoint format.',
+          );
         if (
           typeof saved.offset !== 'number' ||
           !Number.isSafeInteger(saved.offset) ||
-          saved.offset < 0 ||
-          typeof saved.digest !== 'string'
+          saved.offset < 1 ||
+          typeof saved.digest !== 'string' ||
+          (saved.guard !== null && typeof saved.guard !== 'string') ||
+          (saved.definition !== null && typeof saved.definition !== 'string')
         ) {
           throw new SeaTunnelError('CHECKPOINT', 'Invalid SQLite checkpoint');
         }
+        if (saved.dirty !== 0)
+          throw new SeaTunnelError(
+            'CHECKPOINT',
+            'Output table changed after the saved checkpoint: ' + name,
+          );
+        guard = saved.guard;
+        definition = saved.definition;
+        checkTable(db, name, guard, definition);
         restoredOffset = saved.offset;
         return { offset: saved.offset, digest: saved.digest };
       },
       checkpoint(job, signature, offset, digest) {
+        // A filtered prefix can commit before the first row creates the table.
+        if (exists && guard === null) {
+          definition = tableDefinition(db, name);
+          guard = watchTable(db, table);
+        }
         const saved = db
           .prepare(
-            `INSERT INTO ${checkpoints} (name, signature, offset, digest) VALUES (?, ?, ?, ?)
-           ON CONFLICT(name) DO UPDATE SET offset=excluded.offset, digest=excluded.digest
+            `INSERT INTO ${checkpoints} (name, signature, offset, digest, guard, definition) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(name) DO UPDATE SET offset=excluded.offset, digest=excluded.digest,
+             guard=excluded.guard, definition=excluded.definition, dirty=0
            WHERE signature=excluded.signature AND offset=?`,
           )
-          .run(job, signature, offset, digest, restoredOffset);
+          .run(job, signature, offset, digest, guard, definition, restoredOffset);
         if (!saved.changes) throw new SeaTunnelError('CHECKPOINT', 'Checkpoint changed during this run');
         restoredOffset = offset;
         commit();
         start();
+        // Another connection can win the write lock between these transactions.
+        const current = db
+          .prepare(
+            `SELECT 1 FROM ${checkpoints} WHERE name=? AND signature=? AND offset=? AND digest=? AND guard IS ? AND definition IS ? AND dirty=0`,
+          )
+          .get(job, signature, offset, digest, guard, definition);
+        if (!current) throw new SeaTunnelError('CHECKPOINT', 'Checkpoint changed during this run');
+        checkTable(db, name, guard, definition);
       },
       commit,
       abort() {

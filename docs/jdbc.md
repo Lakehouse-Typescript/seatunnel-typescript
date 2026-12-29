@@ -87,6 +87,20 @@ and rows together. On restart, the engine verifies the committed input prefix be
 the reserved `__seatunnel_checkpoints` table with the output database and use separate files for
 checkpointed SQLite reads and writes.
 
+Give each checkpointed job its own output table. SQLite keeps three small triggers on that table to track
+inserts, updates and deletes between commits. A writer commits its changes and clears its marker together.
+The update trigger keeps a reference to each column so SQLite protects it from `DROP COLUMN`. Use a fresh
+table for schema migrations. An external edit, a changed table definition, a missing trigger or a
+replacement table raises `CHECKPOINT` on restart. Restore the database from a consistent backup to resume
+that position. Other tables can continue to receive writes.
+
+### Upgrade a checkpointed job
+
+The typed checkpoint format distinguishes raw bytes from Base64 text, bigints from numbers and dates from
+timestamp strings, including nested fields. To upgrade an earlier checkpoint, keep a backup, choose a new
+`job.name` and a fresh output table, then replay the complete ordered input. Compare the results before
+switching readers to the new table. Keep the table, triggers and checkpoint metadata together in backups.
+
 See the Apache SeaTunnel 3.1.0
 [Jdbc source](https://seatunnel.apache.org/docs/3.1.0/connectors/source/Jdbc/) and
 [Jdbc sink](https://seatunnel.apache.org/docs/3.1.0/connectors/sink/Jdbc/) for the upstream options.

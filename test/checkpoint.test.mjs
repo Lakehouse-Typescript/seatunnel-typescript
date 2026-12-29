@@ -130,3 +130,66 @@ test('planning accepts checkpoints only with a job name and compatible sink', ()
   ])
     assert.throws(() => planJob({ ...spec, ...change }), { code: 'CONFIG' });
 });
+
+test('checkpoint replay distinguishes values that have the same JSON representation', async (t) => {
+  const options = await workspace(t);
+  const payload = {
+    bytes: Uint8Array.of(0, 1),
+    id: 42n,
+    items: [undefined, , -0],
+    when: new Date(1234),
+    nested: { field: undefined },
+  };
+  const first = { id: 1, qty: 1, payload };
+  const next = { ...first, id: 2 };
+  await runJob(job([first]), options);
+  for (const changes of [
+    { bytes: 'AAE=' },
+    { bytes: ['bytes', 'AAE='] },
+    { id: 42 },
+    { items: [null, , -0] },
+    { items: [undefined, undefined, -0] },
+    { items: [undefined, , 0] },
+    { when: payload.when.toISOString() },
+    { nested: {} },
+  ]) {
+    const changed = { ...first, payload: { ...payload, ...changes } };
+    await assert.rejects(runJob(job([changed, next]), options), { code: 'CHECKPOINT' });
+  }
+  assert.deepEqual(await table(options, 'SELECT offset FROM __seatunnel_checkpoints'), [{ offset: 1 }]);
+  assert.equal((await table(options)).length, 1);
+  const same = { ...first, payload: { ...payload, bytes: Buffer.from([9, 0, 1]).subarray(1) } };
+  const result = await runJob(job([same, next]), options);
+  assert.equal(result.rowsReplayed, 1);
+  assert.equal(result.rowsWritten, 1);
+});
+
+test('checkpoint signatures include typed plugin settings and reject ambiguous inputs', async (t) => {
+  const options = await workspace(t);
+  const spec = job(rows);
+  options.plugins = { transforms: { Identity: () => (row) => row } };
+  spec.transform = { Identity: { partition: Uint8Array.of(0, 1) } };
+  await runJob(spec, options);
+  spec.transform.Identity.partition = 'AAE=';
+  await assert.rejects(runJob(spec, options), /signature/);
+  const cycle = {};
+  cycle.self = cycle;
+  for (const payload of [new Map(), new Date(NaN), NaN, cycle]) {
+    const invalid = job([{ id: 1, qty: 1, payload }]);
+    invalid.env['job.name'] = 'other';
+    await assert.rejects(runJob(invalid, options), { code: 'CHECKPOINT' });
+  }
+  assert.deepEqual(await table(options), rows);
+});
+
+test('an entirely filtered prefix can resume and create its first SQLite output', async (t) => {
+  const options = await workspace(t);
+  const spec = job(rows.slice(0, 2));
+  spec.transform = { Sql: { query: 'SELECT * FROM orders WHERE id > 2' } };
+  assert.equal((await runJob(spec, options)).rowsWritten, 0);
+  assert.equal((await runJob(spec, options)).rowsReplayed, 2);
+  spec.source.Memory.rows = rows;
+  assert.equal((await runJob(spec, options)).rowsWritten, 3);
+  assert.equal((await runJob(spec, options)).rowsReplayed, 5);
+  assert.deepEqual(await table(options), rows.slice(2));
+});

@@ -1,7 +1,32 @@
 import { createHash } from 'node:crypto';
 import { invalid, SeaTunnelError } from './errors.js';
 import type { JobConfig, Row, RowKind, Writer } from './types.js';
-import { integer, nonempty, stringifyJson } from './values.js';
+import { integer, isRow, nonempty } from './values.js';
+
+// The output JSON encoder intentionally flattens bytes to base64 and bigints
+// to JSON numbers. A replay must distinguish the original types. Tag containers
+// too, so a user's array or record can never imitate a scalar tag.
+function checkpointValue(value: unknown, active = new Set<object>()): unknown {
+  if (value == null) return value === null ? null : ['undefined'];
+  if (typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return Object.is(value, -0) ? ['-0'] : value;
+  if (typeof value === 'bigint') return ['bigint', String(value)];
+  if (value instanceof Uint8Array) return ['bytes', Buffer.from(value).toString('base64')];
+  if (value instanceof Date && Number.isFinite(value.getTime())) return ['date', value.getTime()];
+  if (!Array.isArray(value) && !isRow(value)) problem('Unsupported checkpoint value');
+  if (active.has(value)) problem('Cyclic checkpoint value');
+  active.add(value);
+  const encoded = Array.isArray(value)
+    ? [
+        'array',
+        Array.from(value, (item, i) =>
+          Object.hasOwn(value, i) ? checkpointValue(item, active) : ['hole'],
+        ),
+      ]
+    : ['record', Object.entries(value).map(([key, item]) => [key, checkpointValue(item, active)])];
+  active.delete(value);
+  return encoded;
+}
 
 export interface CheckpointSettings {
   readonly rows: number;
@@ -39,7 +64,11 @@ export function settings(job: JobConfig, baseDir: string): CheckpointSettings | 
   }
   // Batch size can change on restart. Source layout and transformation order must match.
   const signature = createHash('sha256')
-    .update(stringifyJson([1, baseDir, env.parallelism ?? 1, source, job.transform ?? [], sink]))
+    .update(
+      JSON.stringify(
+        checkpointValue([2, baseDir, env.parallelism ?? 1, source, job.transform ?? [], sink]),
+      ),
+    )
     .digest('hex');
   return { rows, interval, name, signature };
 }
@@ -80,7 +109,7 @@ export async function restore(settings: CheckpointSettings, writer: Writer, sign
     },
     skip(row: Row, kind: RowKind) {
       position++;
-      prefix.update(stringifyJson([kind, row])).update('\n');
+      prefix.update(JSON.stringify([kind, checkpointValue(row)])).update('\n');
       if (position === replay && prefix.copy().digest('hex') !== saved!.digest)
         problem('Source prefix changed before the saved checkpoint');
       return position <= replay;

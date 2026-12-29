@@ -44,10 +44,16 @@ export function parseJson(text: string): unknown {
 }
 
 export function stringifyJson(value: unknown): string {
-  const text = JSON.stringify(value, (_key, item: unknown) => {
+  const text = JSON.stringify(value, function (key, item: unknown) {
     if (typeof item === 'bigint')
       return (JSON as JSON & { rawJSON(text: string): unknown }).rawJSON(String(item));
     if (item instanceof Uint8Array) return Buffer.from(item).toString('base64');
+    // Buffer.toJSON runs before the replacer. Check the original slot so an ordinary
+    // record containing { type: 'Buffer', data: [...] } keeps its meaning.
+    if (isRow(item) && item.type === 'Buffer') {
+      const original: unknown = Object.getOwnPropertyDescriptor(this, key)?.value;
+      if (Buffer.isBuffer(original)) return original.toString('base64');
+    }
     if (typeof item === 'number' && !Number.isFinite(item))
       throw new SeaTunnelError('ROW', 'Non-finite JSON number');
     return item;

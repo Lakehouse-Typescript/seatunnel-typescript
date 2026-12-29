@@ -38,8 +38,10 @@ function decode(node: Tree, value: unknown): unknown {
   const { logical_type: logical, converted_type: converted, type } = node.element;
   const kind = logical?.type ?? converted;
   if (kind === 'DATE') return new Date(Number(value) * 86400000).toISOString().slice(0, 10);
-  if (kind === 'TIME' || kind === 'TIME_MICROS' || kind === 'TIME_MILLIS')
-    return timestamp(BigInt(String(value)), 6, false).slice(11);
+  if (kind === 'TIME' || kind === 'TIME_MICROS' || kind === 'TIME_MILLIS') {
+    const digits = logical?.type === 'TIME' && logical.unit === 'NANOS' ? 9 : 6;
+    return timestamp(BigInt(String(value)), digits, false).slice(11);
+  }
   if (
     kind === 'TIMESTAMP' ||
     kind === 'TIMESTAMP_MICROS' ||
@@ -109,11 +111,11 @@ export async function* readParquet(
   }
 }
 
-function field({ name, nullable, type }: Column): ParquetField {
-  return { name, required: !nullable, type: parquetType(type) };
+function field({ name, nullable, type }: Column, nanos: boolean): ParquetField {
+  return { name, required: !nullable, type: parquetType(type, nanos) };
 }
 
-function parquetType(type: DataType): ParquetType {
+function parquetType(type: DataType, nanos: boolean): ParquetType {
   switch (type.kind) {
     case 'tinyint':
     case 'smallint':
@@ -122,17 +124,19 @@ function parquetType(type: DataType): ParquetType {
       return 'long';
     case 'bytes':
       return 'binary';
+    case 'timestamp':
+      return nanos ? 'timestamp_ns' : 'timestamp';
     case 'timestamp_tz':
-      return 'timestamptz';
+      return nanos ? 'timestamptz_ns' : 'timestamptz';
     case 'decimal':
       return `decimal(${type.precision},${type.scale})`;
     case 'array':
-      return { type: 'list', element: parquetType(type.element) };
+      return { type: 'list', element: parquetType(type.element, nanos) };
     case 'row':
-      return { type: 'struct', fields: type.schema.columns.map(field) };
+      return { type: 'struct', fields: type.schema.columns.map((column) => field(column, nanos)) };
     case 'map':
       if (type.key.kind !== 'string') invalid('Parquet maps require string keys');
-      return { type: 'map', key: 'string', value: parquetType(type.value) };
+      return { type: 'map', key: 'string', value: parquetType(type.value, nanos) };
     case 'json':
     case 'null':
       return invalid('unsupported Parquet type ' + type.kind);
@@ -141,7 +145,7 @@ function parquetType(type: DataType): ParquetType {
   }
 }
 
-function encode(type: DataType, value: unknown): unknown {
+function encode(type: DataType, value: unknown, nanos: boolean): unknown {
   if (value == null) return null;
   switch (type.kind) {
     case 'date':
@@ -155,23 +159,33 @@ function encode(type: DataType, value: unknown): unknown {
       if (!parts || (parts[3] && type.kind !== 'timestamp_tz'))
         fail('expected a local timestamp or timestamp_tz for an offset');
       const fraction = (parts[2] ?? '').replace(/0+$/, '');
-      if (fraction.length > 6) fail('Parquet writes support microsecond precision');
+      const digits = nanos && type.kind !== 'time' ? 9 : 6;
+      if (fraction.length > digits)
+        fail(
+          type.kind === 'time'
+            ? 'Parquet time supports microsecond precision'
+            : 'For timestamps beyond microsecond precision, set parquet_timestamp_unit = "nanos"',
+        );
       const iso = (type.kind === 'time' ? '1970-01-01T' : '') + parts[1] + (parts[3] ?? 'Z');
-      return BigInt(Date.parse(iso)) * 1000n + BigInt(fraction.padEnd(6, '0'));
+      const ticks =
+        BigInt(Date.parse(iso)) * (digits === 9 ? 1_000_000n : 1000n) +
+        BigInt(fraction.padEnd(digits, '0'));
+      if (BigInt.asIntN(64, ticks) !== ticks) fail('Parquet timestamp exceeds the signed 64-bit range');
+      return ticks;
     }
     case 'array':
-      return (value as unknown[]).map((v) => encode(type.element, v));
+      return (value as unknown[]).map((v) => encode(type.element, v, nanos));
     case 'row':
-      return encodeRow(type.schema.columns, value as Row);
+      return encodeRow(type.schema.columns, value as Row, nanos);
     case 'map':
-      return new Map(Object.entries(value).map(([key, v]) => [key, encode(type.value, v)]));
+      return new Map(Object.entries(value).map(([key, v]) => [key, encode(type.value, v, nanos)]));
     default:
       return value;
   }
 }
 
-function encodeRow(columns: readonly Column[], row: Row): Row {
-  return Object.fromEntries(columns.map(({ name, type }) => [name, encode(type, row[name])]));
+function encodeRow(columns: readonly Column[], row: Row, nanos: boolean): Row {
+  return Object.fromEntries(columns.map(({ name, type }) => [name, encode(type, row[name], nanos)]));
 }
 
 type Output = Awaited<ReturnType<typeof stage>>;
@@ -187,7 +201,10 @@ export function parquetSink(
     selected?.map(
       (name) => schema.columns.find((c) => c.name === name) ?? invalid('unknown sink column ' + name),
     ) ?? schema.columns;
-  const fields = columns.map(field);
+  const unit = option(options, 'parquet_timestamp_unit', 'micros').toLowerCase();
+  if (unit !== 'micros' && unit !== 'nanos') invalid('parquet_timestamp_unit must be micros or nanos');
+  const nanos = unit === 'nanos';
+  const fields = columns.map((column) => field(column, nanos));
   const batchRows = integer(options.parquet_batch_rows ?? 4096, 'parquet_batch_rows', 1);
   const codec = option(options, 'compress_codec', 'snappy').toLowerCase();
   const compression = codec === 'none' ? 'uncompressed' : codec;
@@ -229,7 +246,7 @@ export function parquetSink(
           signal.throwIfAborted();
           if (error) throw error;
           try {
-            const value = encodeRow(columns, schema.convert(row));
+            const value = encodeRow(columns, schema.convert(row), nanos);
             nonempty = true;
             await feed.write(value);
           } catch (cause) {

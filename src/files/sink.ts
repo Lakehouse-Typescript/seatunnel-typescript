@@ -12,6 +12,7 @@ export function fileSink(options: Options): (ctx: Context) => Promise<Writer> {
     'schema.fields',
     'schema.columns',
     'parquet_batch_rows',
+    'parquet_timestamp_unit',
     'path_type',
     'data_save_mode',
     'schema_save_mode',
@@ -52,11 +53,11 @@ export function fileSink(options: Options): (ctx: Context) => Promise<Writer> {
   const parquet = format === 'parquet' ? parquetSink(options, selected) : undefined;
   if (
     !parquet &&
-    ['schema', 'schema.fields', 'schema.columns', 'parquet_batch_rows'].some((k) =>
-      Object.hasOwn(options, k),
+    ['schema', 'schema.fields', 'schema.columns', 'parquet_batch_rows', 'parquet_timestamp_unit'].some(
+      (k) => Object.hasOwn(options, k),
     )
   )
-    invalid('sink schema and parquet_batch_rows apply to Parquet');
+    invalid('sink schema, parquet_batch_rows and parquet_timestamp_unit apply to Parquet');
 
   function encode(value: unknown): string {
     if (value === null && !nullValue) return '';

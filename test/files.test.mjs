@@ -118,6 +118,19 @@ test('JSON Lines preserves exact integers, nested values, own properties and nul
   assert.deepEqual(await read({ path: 'copy.jsonl' }), [{ nested: row.nested, id: row.id }]);
 });
 
+test('JSON Lines preserves binary slices and nested bytes alongside literal Buffer-shaped data', async (t) => {
+  const { write, read, get } = await workspace(t);
+  const path = 'receipts.jsonl';
+  const bytes = Buffer.from([8, 255, 1, 9]).subarray(1, 3);
+  const literal = { type: 'Buffer', data: [255, 1] };
+  await write({ path }, [{ key: bytes, parts: [bytes, Uint8Array.of(255, 1), Buffer.alloc(0)], literal }]);
+  assert.deepEqual(JSON.parse(await get(path)), { key: '/wE=', parts: ['/wE=', '/wE=', ''], literal });
+  const key = Uint8Array.of(255, 1);
+  assert.deepEqual(await read({ path, 'schema.fields': { key: 'bytes', parts: 'array<bytes>' } }), [
+    { key, parts: [key, key, new Uint8Array()] },
+  ]);
+});
+
 test('directory scans are deterministic, filter by file name and append partition columns', async (t) => {
   const { set, read, path } = await workspace(t);
   await mkdir(path('input/region=west'), { recursive: true });
@@ -410,6 +423,54 @@ test('Parquet round-trips typed records in bounded batches with projected range 
   await assert.rejects(read({ path: 'rows.parquet', read_columns: ['misspelled'] }), /misspelled/);
 });
 
+test('Parquet nanosecond timestamps keep adjacent events, negative instants and nested offsets', async (t) => {
+  const { write, read, path } = await workspace(t);
+  const options = {
+    path: 'activity.parquet',
+    parquet_timestamp_unit: 'NANOS',
+    parquet_batch_rows: 1,
+    schema: {
+      fields: {
+        at: 'timestamp',
+        details: { changes: 'array<timestamp_tz>' },
+        clocks: 'map<string,timestamp>',
+        time: 'time',
+      },
+    },
+  };
+  const row = {
+    at: '2025-01-01T00:00:00.000000001',
+    details: { changes: ['1970-01-01T01:59:59.999999999+02:00', null] },
+    clocks: { start: '1969-12-31T23:59:59.999999999' },
+    time: '23:59:59.999999',
+  };
+  const next = { ...row, at: '2025-01-01T00:00:00.000000002', details: null };
+  await write(options, [row, next]);
+  const { readParquet } = await import('parquet-typescript');
+  const raw = await readParquet(await readFile(path(options.path)));
+  assert.deepEqual(
+    raw.map(({ at }) => at),
+    [1735689600000000001n, 1735689600000000002n],
+  );
+  assert.equal(raw[0].clocks.get('start'), -1n);
+  assert.equal(raw[0].time, 86399999999n);
+  assert.deepEqual(raw[0].details.changes, [-1n, null]);
+  const expected = [{ ...row, details: { changes: ['1969-12-31T23:59:59.999999999Z', null] } }, next];
+  assert.deepEqual(await read({ path: options.path }), expected);
+  assert.deepEqual(await read({ path: options.path, read_columns: ['at'] }), [
+    { at: row.at },
+    { at: next.at },
+  ]);
+  await assert.rejects(
+    write({ ...options, data_save_mode: 'DROP_DATA' }, [
+      row,
+      { ...next, at: '2262-04-11T23:47:16.854775808' },
+    ]),
+    /range|overflow|64-bit/,
+  );
+  assert.deepEqual(await read({ path: options.path }), expected);
+});
+
 test('Parquet file reruns use explicit replacement and directories append complete parts', async (t) => {
   const { write, read } = await workspace(t);
   const options = {
@@ -480,11 +541,13 @@ test('Parquet validates schema, format options, codecs and append behavior at pl
     { data_save_mode: 'APPEND_DATA' },
     { compress_codec: 'unknown' },
     { parquet_batch_rows: 0 },
+    { parquet_timestamp_unit: 'seconds' },
     { enable_header_write: true },
     { sink_columns: ['absent'] },
   ])
     assert.throws(() => fileSink({ ...options, ...patch }), { code: 'CONFIG' });
   assert.throws(() => fileSource({ path: 'rows.parquet', skip_header_row_number: 1 }), { code: 'CONFIG' });
+  assert.throws(() => fileSink({ path: 'rows.csv', parquet_timestamp_unit: 'nanos' }), { code: 'CONFIG' });
 });
 
 test('package loads with the optional Parquet peer absent and reports an install command on use', () => {

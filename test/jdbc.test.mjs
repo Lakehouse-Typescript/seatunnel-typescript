@@ -335,3 +335,122 @@ test('A damaged checkpoint fails before later rows are written', async (t) => {
   await assert.rejects(run(job), { code: 'CHECKPOINT' });
   assert.deepEqual(await read(), [{ id: 1 }]);
 });
+
+test('SQLite rejects missing, replaced, or edited checkpointed tables before continuing a job', async (t) => {
+  for (const change of [
+    'DROP TABLE contacts',
+    'DROP TABLE contacts; CREATE TABLE contacts(id, label)',
+    'DELETE FROM contacts',
+    "UPDATE contacts SET label = 'changed'",
+    "INSERT INTO contacts VALUES (99, 'extra')",
+    'ALTER TABLE contacts RENAME TO original; CREATE TABLE contacts(id, label)',
+  ]) {
+    const { run, sql, read } = await fixture(t);
+    const rows = [{ id: 1, label: 'first' }];
+    const job = {
+      env: { 'checkpoint.rows': 1, 'job.name': 'restore' },
+      source: { Memory: { rows } },
+      sink: { Jdbc: target },
+    };
+    await run(job);
+    sql(change);
+    rows.push({ id: 2, label: 'next' });
+    await assert.rejects(run(job), { code: 'CHECKPOINT' }, change);
+    assert.deepEqual(await read({ query: 'SELECT offset FROM __seatunnel_checkpoints' }), [{ offset: 1 }]);
+    if (change === 'DROP TABLE contacts') {
+      assert.deepEqual(await read({ query: "SELECT name FROM sqlite_schema WHERE name='contacts'" }), []);
+    } else {
+      assert.deepEqual(await read({ query: 'SELECT * FROM contacts WHERE id=2' }), []);
+    }
+  }
+});
+
+test('SQLite checkpoints accept committed CDC, rolled-back edits and unrelated writers', async (t) => {
+  const { run, sql, read } = await fixture(t);
+  const name = 'odd "table"';
+  const rows = [{ fields: [1, 'first'] }];
+  const job = {
+    env: { 'checkpoint.rows': 1, 'job.name': "owner's feed" },
+    source: { FakeSource: { schema: { fields: { id: 'int', label: 'string' } }, rows } },
+    sink: { Jdbc: { ...keyed, table: name } },
+  };
+  await run(job);
+  sql('BEGIN; DELETE FROM "odd ""table"""; ROLLBACK; CREATE TABLE other(id); INSERT INTO other VALUES(1)');
+  rows.push({ kind: 'UPDATE_AFTER', fields: [1, 'new'] }, { kind: 'DELETE', fields: [1, null] });
+  assert.equal((await run(job)).rowsWritten, 2);
+  assert.deepEqual(await read({ table_path: name }), []);
+  rows.push({ fields: [2, 'after'] });
+  assert.equal((await run(job)).rowsReplayed, 3);
+  assert.deepEqual(await read({ table_path: name }), [{ id: 2, label: 'after' }]);
+  assert.equal((await run(job)).rowsWritten, 0);
+  assert.deepEqual(await read({ query: "SELECT count(*) AS n FROM sqlite_schema WHERE type='trigger'" }), [
+    { n: 3 },
+  ]);
+});
+
+test('older SQLite checkpoints stay intact while a fresh target adopts typed replay', async (t) => {
+  const { run, sql, read } = await fixture(t);
+  sql(`CREATE TABLE __seatunnel_checkpoints(name TEXT PRIMARY KEY, signature TEXT NOT NULL, offset INTEGER NOT NULL, digest TEXT NOT NULL);
+      INSERT INTO __seatunnel_checkpoints VALUES('old', 'legacy', 1, 'digest');
+      CREATE TABLE contacts(id); INSERT INTO contacts VALUES(1)`);
+  const job = {
+    env: { 'checkpoint.rows': 1, 'job.name': 'old' },
+    source: { Memory: { rows: [{ id: 1 }, { id: 2 }] } },
+    sink: { Jdbc: target },
+  };
+  await assert.rejects(run(job), { code: 'CHECKPOINT' });
+  job.env['job.name'] = 'fresh';
+  job.sink.Jdbc = { ...target, table: 'replacement' };
+  assert.equal((await run(job)).rowsWritten, 2);
+  assert.equal((await run(job)).rowsReplayed, 2);
+  assert.deepEqual(await read(), [{ id: 1 }]);
+  assert.deepEqual(await read({ query: "SELECT digest FROM __seatunnel_checkpoints WHERE name='old'" }), [
+    { digest: 'digest' },
+  ]);
+});
+
+test('SQLite preserves existing output when checkpoint metadata or table columns change', async (t) => {
+  for (const change of [
+    'DELETE FROM __seatunnel_checkpoints',
+    'DROP TABLE __seatunnel_checkpoints',
+    'ALTER TABLE __seatunnel_checkpoints RENAME TO archive',
+    'UPDATE __seatunnel_checkpoints SET guard=NULL; DROP TABLE contacts',
+    'ALTER TABLE contacts RENAME COLUMN label TO previous; ALTER TABLE contacts ADD COLUMN label TEXT',
+    'rename job',
+  ]) {
+    const { run, sql, read } = await fixture(t);
+    const rows = [{ id: 1, label: 'first' }];
+    const job = {
+      env: { 'checkpoint.rows': 1, 'job.name': 'import' },
+      source: { Memory: { rows } },
+      sink: { Jdbc: target },
+    };
+    await run(job);
+    if (change === 'rename job') job.env['job.name'] = 'renamed';
+    else sql(change);
+    rows.push({ id: 2, label: 'next' });
+    await assert.rejects(run(job), { code: 'CHECKPOINT' }, change);
+    if (!change.includes('DROP TABLE contacts')) {
+      assert.deepEqual(await read({ query: 'SELECT id FROM contacts' }), [{ id: 1 }]);
+    }
+  }
+});
+
+test('a checkpointed column keeps its data across an attempted drop and identical re-add', async (t) => {
+  const { run, sql, read } = await fixture(t);
+  sql('CREATE TABLE contacts(id, label)');
+  const rows = [{ id: 1, label: 'first' }];
+  const job = {
+    env: { 'checkpoint.rows': 1, 'job.name': 'import' },
+    source: { Memory: { rows } },
+    sink: { Jdbc: target },
+  };
+  await run(job);
+  assert.throws(
+    () => sql('ALTER TABLE contacts DROP COLUMN label; ALTER TABLE contacts ADD COLUMN label'),
+    /trigger/i,
+  );
+  rows.push({ id: 2, label: 'next' });
+  assert.equal((await run(job)).rowsReplayed, 1);
+  assert.deepEqual(await read(), rows);
+});
