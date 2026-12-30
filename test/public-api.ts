@@ -1,12 +1,15 @@
 import {
   Change,
   SeaTunnelError,
+  airbyteRows,
   normalizeConfig,
   parseConfig,
   parseSchema,
   pipeline,
   planJob,
   runJob,
+  type AirbyteRecord,
+  type AirbyteRowOptions,
   type Consumer,
   type JobConfig,
   type JobPlan,
@@ -78,6 +81,14 @@ const options: RunOptions = { plugins, signal: new AbortController().signal };
 const plan: JobPlan = planJob(job, options);
 const result: Promise<JobResult> = runJob(job, options);
 const schema: Schema = parseSchema({ fields: { id: 'bigint' } });
+const input: AsyncIterable<AirbyteRecord> = (async function* () {
+  yield { stream: 'orders', emitted_at: 1, data: { id: '9223372036854775807' } };
+})();
+const airbyteOptions: AirbyteRowOptions = { schema };
+const imported: Pipeline<Row> = pipeline(airbyteRows(input, airbyteOptions));
+// @ts-expect-error Checkpoint envelopes belong to the Airbyte destination.
+airbyteRows([{ type: 'STATE', state: {} }]);
+void imported;
 const record: Row = schema.convert(['123']);
 const error: ExportedError = new SeaTunnelError('FILE', 'Input unavailable');
 void [collect, report, changes, plan, result, record, error.code];
