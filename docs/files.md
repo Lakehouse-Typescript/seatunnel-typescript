@@ -115,6 +115,10 @@ schema. The sink adds a required UTF-8 column containing `INSERT`, `UPDATE_BEFOR
 `DELETE`. The reader restores that value as event metadata, including when projecting data columns.
 `RowKindExtractor` in this example makes the change visible in the console.
 
+For a mixed JSON Lines and Arrow feed, use a `bigint` field on the Arrow sink to keep every ID in the same
+physical type, from zero through the signed 64-bit limits. Both decimal integer strings and integer literals
+work as input. Use `int` for smaller counters such as a revision number.
+
 Arrow `int64` maps to JavaScript `bigint`, decimals to exact strings and binary to `Uint8Array`. Arrays,
 nested rows and string-keyed maps retain their structure and nulls. Use `timestamp` for local wall time and
 `timestamp_tz` for instants normalized to UTC. Times and timestamps default to microseconds. Set

@@ -6,3 +6,4 @@ export { planJob } from './plan.js';
 export { runJob } from './engine.js';
 export { parseJson, stringifyJson } from './values.js';
 export { pipeline, type Pipeline, type PipelineSource, type Consumer } from './pipeline.js';
+export { debeziumChanges, type DebeziumField, type DebeziumOptions } from './debezium.js';

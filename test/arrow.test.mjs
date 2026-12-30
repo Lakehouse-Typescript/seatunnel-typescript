@@ -306,3 +306,38 @@ test('a checkpointed Arrow replay compares the logical CDC prefix across batch s
     [0, 1, 2, 3],
   );
 });
+
+test('native scalar batches keep typed IDs, projected order, binary slices and own names', async (t) => {
+  const { read, write, path } = await workspace(t);
+  const schema = {
+    fields: { ['__proto__']: 'bigint', id: 'bigint', city: 'string', active: 'boolean', bytes: 'bytes' },
+  };
+  const ids = [-(1n << 63n), 9007199254740992n, 9007199254740993n, (1n << 63n) - 1n];
+  const rows = ids.map((id, i) => ({
+    ['__proto__']: id,
+    id,
+    city: ['東京', 'A\nB', 'a,b', null][i],
+    active: !!(i % 2),
+    bytes: Uint8Array.of(5, i, 0, 255, 33).subarray(1, 4),
+  }));
+  await write(
+    rows.map((row) => ({ ...row, extra: 1 })),
+    { schema, compress_codec: 'lz4', arrow_batch_rows: 2 },
+  );
+  assert.deepEqual(await read(), rows);
+  assert.deepEqual(
+    await read({ read_columns: ['city', 'id'] }),
+    rows.map(({ city, id }) => ({ city, id })),
+  );
+  const table = arrow.tableFromIPC(await readFile(path()));
+  assert.deepEqual(
+    table.schema.fields.map((f) => f.name),
+    Object.keys(schema.fields),
+  );
+  assert.deepEqual(table.toArray(), rows);
+  await write(rows, { schema, sink_columns: ['city', 'id'], data_save_mode: 'DROP_DATA' });
+  assert.deepEqual(
+    await read(),
+    rows.map(({ city, id }) => ({ city, id })),
+  );
+});

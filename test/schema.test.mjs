@@ -254,3 +254,30 @@ test('FakeSource rejects invalid shapes and generator settings before execution'
   ])
     assert.throws(() => planJob({ source: { FakeSource: source }, sink }), { code: 'CONFIG' });
 });
+
+test('typed row and tuple paths agree across exact integer boundaries and own property names', () => {
+  const fields = {
+    ['__proto__']: 'bigint',
+    constructor: 'int',
+    id: 'bigint',
+    duration: 'int',
+    fare: 'int',
+  };
+  const schema = parseSchema({ fields });
+  for (const id of [-(1n << 63n), -9007199254740993n, -1n, 0n, 1n, 9007199254740993n, (1n << 63n) - 1n]) {
+    const row = { ['__proto__']: id, constructor: 0, id, duration: 2147483647, fare: -2147483648 };
+    assert.deepEqual(schema.convert(row), row);
+    assert.deepEqual(schema.convert(Object.values(row)), row);
+    assert.deepEqual(schema.convert([String(id), -0, String(id), '2147483647', '-2147483648']), row);
+    assert.deepEqual(schema.convert({ id }), {
+      ['__proto__']: null,
+      constructor: null,
+      id,
+      duration: null,
+      fare: null,
+    });
+  }
+  assert.equal(schema.convert({ id: Number.MAX_SAFE_INTEGER }).id, BigInt(Number.MAX_SAFE_INTEGER));
+  for (const id of [2 ** 53, 1.5, NaN, Infinity, 1n << 63n, -(1n << 63n) - 1n])
+    assert.throws(() => schema.convert({ id }), /Column id/);
+});

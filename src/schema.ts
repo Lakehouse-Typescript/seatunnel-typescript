@@ -170,6 +170,13 @@ export function convertValue(type: DataType, value: unknown): unknown {
     case 'smallint':
     case 'int':
     case 'bigint': {
+      if (typeof value === 'bigint' && kind === 'bigint') {
+        return BigInt.asIntN(64, value) === value ? value : bad(kind);
+      }
+      if (typeof value === 'number' && Number.isSafeInteger(value)) {
+        if (kind === 'bigint') return BigInt(value);
+        return value >= -limits[kind] && value < limits[kind] ? value || 0 : bad(kind);
+      }
       const raw = numeric(value);
       if (!/^[+-]?\d+$/.test(raw) || (typeof value === 'number' && !Number.isSafeInteger(value)))
         return bad(kind);
@@ -276,28 +283,33 @@ export function parseSchema(input: unknown): Schema {
     columns,
     primaryKey,
     convert(row) {
-      if (Array.isArray(row) && row.length !== columns.length)
+      const tuple = Array.isArray(row);
+      if (tuple && row.length !== columns.length)
         throw new SeaTunnelError('ROW', 'Expected ' + columns.length + ' fields, received ' + row.length);
-      if (!Array.isArray(row) && !isRow(row)) throw new SeaTunnelError('ROW', 'Expected a row or array');
-      return Object.fromEntries(
-        columns.map(({ name, nullable, type, defaultValue }, index) => {
-          const raw = Array.isArray(row)
-            ? row[index]
-            : Object.hasOwn(row, name)
-              ? (row as Row)[name]
-              : undefined;
-          try {
-            const value =
-              raw === undefined && defaultValue !== undefined
-                ? structuredClone(defaultValue)
-                : convertValue(type, raw);
-            if (!nullable && value === null) throw new SeaTunnelError('ROW', 'Required value is missing');
-            return [name, value];
-          } catch (cause) {
-            throw failure('ROW', 'Column ' + name, cause);
-          }
-        }),
-      );
+      if (!tuple && !isRow(row)) throw new SeaTunnelError('ROW', 'Expected a row or array');
+      const result: Row = {};
+      for (let index = 0; index < columns.length; index++) {
+        const { name, nullable, type, defaultValue } = columns[index]!;
+        const raw = tuple ? row[index] : Object.hasOwn(row, name) ? (row as Row)[name] : undefined;
+        try {
+          const value =
+            raw === undefined && defaultValue !== undefined
+              ? structuredClone(defaultValue)
+              : convertValue(type, raw);
+          if (!nullable && value === null) throw new SeaTunnelError('ROW', 'Required value is missing');
+          if (name === '__proto__')
+            Object.defineProperty(result, name, {
+              value,
+              enumerable: true,
+              writable: true,
+              configurable: true,
+            });
+          else result[name] = value;
+        } catch (cause) {
+          throw failure('ROW', 'Column ' + name, cause);
+        }
+      }
+      return result;
     },
   };
 }

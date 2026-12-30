@@ -82,6 +82,10 @@ function decode(type: InputType, value: unknown): unknown {
   }
 }
 
+function nativeScalar({ type }: Field): boolean {
+  return typeof type === 'string' && type !== 'date32' && type !== 'date64';
+}
+
 function decodeRow(fields: readonly Field[], row: Row): Row {
   return Object.fromEntries(fields.map(({ name, type }) => [name, decode(type, row[name])]));
 }
@@ -148,8 +152,11 @@ export async function* readArrow(
       signal.throwIfAborted();
       if (!stream) checkKind(batch.schema);
       const fields = batch.schema.fields.filter((field) => field.name !== kind);
+      // Arrow supplies a fresh row with native scalar values. Only nested or temporal
+      // values and the CDC metadata column need a second projection.
+      const direct = !kind && fields.every(nativeScalar);
       for (const raw of batch) {
-        const row = decodeRow(fields, raw);
+        const row = direct ? raw : decodeRow(fields, raw);
         if (kind) {
           const change = raw[kind];
           assertKind(change);
@@ -275,6 +282,7 @@ export function arrowSink(
   if (unit !== 'micros' && unit !== 'nanos') invalid('arrow_timestamp_unit must be micros or nanos');
   const nanos = unit === 'nanos';
   const fields = columns.map((column) => field(column, nanos));
+  const direct = !selected && fields.every(nativeScalar);
   if (kind) fields.push({ name: kind, type: 'utf8', nullable: false, metadata: {} });
   const codec = option(options, 'compress_codec', 'none').toLowerCase();
   if (codec !== 'none' && codec !== 'lz4' && codec !== 'zstd')
@@ -307,7 +315,8 @@ export function arrowSink(
         signal,
         'Arrow',
         (row, ctx) => {
-          const value = encodeRow(columns, schema.convert(row), nanos);
+          const converted = schema.convert(row);
+          const value = direct ? converted : encodeRow(columns, converted, nanos);
           if (!kind) return value;
           if (Object.hasOwn(row, kind)) fail('row_kind_column conflicts with input field ' + kind);
           return { ...value, [kind]: ctx.kind };

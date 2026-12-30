@@ -108,5 +108,6 @@ This independent TypeScript implementation follows the
 - [Configuration and variables](docs/config.md) and [execution, plugins and checkpoints](GUIDE.md)
 - [CSV, JSON Lines, text, Arrow IPC and Parquet](docs/files.md)
 - [HTTP requests and pagination](docs/http.md) and [SQLite tables and change events](docs/jdbc.md)
+- [Debezium row events, snapshots and keyed deletes](docs/debezium.md)
 - [Row transforms](docs/transforms.md) and [SQL](docs/sql.md)
 - [Supported features and local verification](FEATURES.md)
