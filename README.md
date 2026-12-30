@@ -3,7 +3,7 @@
 Move data between files, HTTP APIs and SQLite tables in a single Node.js process. Write a SeaTunnel job in
 HOCON or JSON, or build a typed pipeline directly in your application.
 
-Node.js 22.15+ · [Quick start](#quick-start) ·
+Node.js 22.15+ · [Quick start](#quick-start) · [CLI](#command-line) ·
 [Features](https://github.com/Lakehouse-Typescript/seatunnel-typescript/blob/main/FEATURES.md) ·
 [Guide](GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) ·
 [Apache 2.0](LICENSE) · [Notice](NOTICE)
@@ -98,6 +98,12 @@ const result = await runJob({
 
 console.log(result.outputs.buyers); // [{ buyer: 'Ada' }]
 ```
+
+## Command line
+
+After `npm run build`, use `node dist/cli.js --help` for options or `node dist/cli.js --version` to check the version. The installed command is `seatunnel-ts`.
+
+Run `node dist/cli.js --explain --config examples/orders.conf -i minimum=3000` to inspect the execution plan. Use `--check` to validate the same job before writing any rows.
 
 ## Guides
 
