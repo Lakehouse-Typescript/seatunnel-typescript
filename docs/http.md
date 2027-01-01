@@ -1,5 +1,7 @@
 # Read an HTTP API
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Use the `Http` source for a single request or a sequence of pages. This job reads an API whose response
 looks like `{"items":[{"id":1,"name":"Ada"}],"paging":{"next":"abc"}}`. Supply the API URL in the `endpoint`
 variable.

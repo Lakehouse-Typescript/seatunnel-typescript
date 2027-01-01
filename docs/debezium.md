@@ -1,5 +1,7 @@
 # Stream Debezium changes
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Use `debeziumChanges` to feed a SeaTunnel pipeline from a table topic. It accepts an array, an iterable or
 an async iterable. Pass Debezium Connect source records, engine events, plain row envelopes, or Kafka
 records with JSON values. JSON input can be text or UTF-8 bytes, with or without a Connect schema.

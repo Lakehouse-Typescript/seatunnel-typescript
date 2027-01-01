@@ -1,5 +1,9 @@
 # Local files
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
+[Convert a CSV file to JSON Lines](#convert-a-csv-file-to-json-lines) · [Read a dataset](#read-a-dataset) · [Exchange Arrow IPC streams](#exchange-arrow-ipc-streams) · [Stream Parquet](#stream-parquet) · [Write and rerun](#write-and-rerun) · [Publishing a result](#publishing-a-result)
+
 Use `LocalFile` to read files and directory trees. Choose UTF-8 CSV, text, JSON Lines, Apache Arrow IPC
 streams or Apache Parquet. A local path resolves against the job's base directory. A `file:` URL identifies
 an absolute path.

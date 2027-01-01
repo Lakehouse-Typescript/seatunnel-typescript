@@ -1,5 +1,9 @@
 # Run a pipeline
 
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Features](FEATURES.md)
+
+[Configure a graph](#configure-a-graph) · [Choose how to run](#choose-how-to-run) · [Declare types](#declare-types) · [Resume an incremental job](#resume-an-incremental-job) · [Extend the runner](#extend-the-runner)
+
 ## Configure a graph
 
 A job has an optional `env`, one or more sources, optional transforms and one or more sinks. The parser

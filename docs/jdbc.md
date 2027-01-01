@@ -1,5 +1,7 @@
 # Jdbc with SQLite
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Run a local SQLite transfer with Node.js 22.15+ and the built-in `node:sqlite` module. Each `jdbc:sqlite:`
 URL names a database file. Relative paths use the job's base directory. The optional `driver` and `dialect`
 settings accept `org.sqlite.JDBC` and `SQLite`.

@@ -1,5 +1,9 @@
 # Row transforms
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
+[Prepare a contact list](#prepare-a-contact-list) · [Select and rename columns](#select-and-rename-columns) · [Work with strings](#work-with-strings) · [Extract typed values from JSON](#extract-typed-values-from-json) · [Validate incoming data](#validate-incoming-data) · [Preserve change events](#preserve-change-events)
+
 Use `transform` between the source and the sink to shape each row. Stages run in the order shown for a
 linear job. Use `plugin_output` and `plugin_input` to name and connect branches.
 

@@ -1,5 +1,7 @@
 # Stream Airbyte records into SQLite
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Use `checkpointDestination` from `airbyte-typescript` with `airbyteRows` to run a pipeline for each interval
 of records. Airbyte reads at the pace of the sink and saves its cursor after SQLite commits.
 

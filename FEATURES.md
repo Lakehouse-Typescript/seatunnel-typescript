@@ -1,5 +1,7 @@
 # Feature guide
 
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Guide](GUIDE.md)
+
 SeaTunnel TypeScript runs local jobs with a Node.js API and CLI. Its compatibility target is the
 [Apache SeaTunnel 3.1.0](https://seatunnel.apache.org/docs/3.1.0/introduction/concepts/config/) job model.
 

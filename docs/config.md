@@ -1,5 +1,7 @@
 # Job configuration
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Use a HOCON file for a hand-written job or JSON for a generated job. Both follow the
 [SeaTunnel configuration model](https://seatunnel.apache.org/docs/introduction/concepts/config/). Start with
 a source and a sink. Add `env` for job settings and `transform` for intermediate steps.

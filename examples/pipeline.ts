@@ -1,3 +1,5 @@
+// Run `npm run demo` from the repository root.
+
 import { pipeline } from 'seatunnel-typescript';
 
 const orders = [

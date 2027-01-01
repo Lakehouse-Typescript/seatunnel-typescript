@@ -25,7 +25,7 @@ Usage:
       --explain            Print the execution plan as JSON.
       --metrics            Write run metrics to standard error.
   -m, --mode local         Select local execution.
-  -h, --help               Print usage.
+  -h, --help               Show this help.
   -v, --version            Print the installed version.
 
 Example:

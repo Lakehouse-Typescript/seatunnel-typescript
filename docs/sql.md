@@ -1,5 +1,7 @@
 # SQL transform
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](../GUIDE.md)
+
 Use `Sql` for a projection and optional predicate over each incoming row. The engine compiles the expression
 once and forwards the original change kind with every matching row.
 
