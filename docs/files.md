@@ -188,7 +188,7 @@ Directories and text-based files default to `APPEND_DATA`. A single Arrow stream
 `ERROR_WHEN_DATA_EXISTS`. Use `DROP_DATA` to refresh that file or a directory to append complete parts.
 
 Use `schema_save_mode = "ERROR_WHEN_SCHEMA_NOT_EXIST"` to require an existing destination. The default
-creates missing directories. Set `create_empty_file_when_no_data = true` to produce an empty file for an
+creates directories as needed. Set `create_empty_file_when_no_data = true` to produce an empty file for an
 empty input.
 
 Choose `sink_columns` to set the output fields and their order. For CSV or text,

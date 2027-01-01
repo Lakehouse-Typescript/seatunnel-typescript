@@ -17,7 +17,7 @@ SeaTunnel TypeScript runs local jobs with a Node.js API and CLI. Its compatibili
 
 The local runner operates independently of a JVM or cluster. Distributed scheduling, cluster management and
 the wider Java connector catalog belong to the upstream distribution. Use the plugin API to connect more
-systems. Configuration checks report unsupported plugins and options before opening built-in connectors.
+systems. Before opening built-in connectors, configuration checks identify plugins and options that need a different configuration.
 
 ## Local verification
 

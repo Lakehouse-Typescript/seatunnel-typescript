@@ -158,10 +158,10 @@ console.log(result.outputs.result); // [{ id: 1, stock: 4 }]
 A source yields row objects or `Change` events. Each transform receives the row and a context with the
 stage, source name, row number, row kind and abort signal. Returning null drops that row. Each writer
 implements `write` and can implement `prepare`, `commit`, `abort` and `close`. The runner prepares all
-writers, commits the SQLite writer last, and closes in reverse order. On failure it asks writers to undo
+writers, commits the SQLite writer last, and closes in reverse order. On error it asks writers to undo
 their work, including any completed file publications. Console messages and other immediate side effects
 remain visible. Use a writer's `restore` and `checkpoint` hooks for custom transactional recovery.
 
 Pass the abort signal through blocking calls. The engine waits for readers to finish cleanup before closing
-writers. Catch `SeaTunnelError` and inspect `code` for the failure category and `cause` for the original
+writers. Catch `SeaTunnelError` and inspect `code` for the category and `cause` for the original
 error.
