@@ -2,6 +2,14 @@
   "name": "seatunnel-typescript",
   "version": "0.1.0",
   "description": "Run SeaTunnel-style data integration jobs locally with TypeScript, HOCON, JSON and SQL.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakehouse-Typescript/seatunnel-typescript.git"
+  },
+  "homepage": "https://github.com/Lakehouse-Typescript/seatunnel-typescript#readme",
+  "bugs": {
+    "url": "https://github.com/Lakehouse-Typescript/seatunnel-typescript/issues"
+  },
   "type": "module",
   "license": "Apache-2.0",
   "keywords": [

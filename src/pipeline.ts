@@ -82,3 +82,5 @@ function chain<T extends object>(source: Source, steps: Transform[]): Pipeline<T
     },
   };
 }
+
+export type { Input as PipelineInput };

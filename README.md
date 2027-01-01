@@ -3,7 +3,7 @@
 Move data between files, HTTP APIs and SQLite tables in a single Node.js process. Write a SeaTunnel job in
 HOCON or JSON, or build a typed pipeline directly in your application.
 
-Node.js 22.15+ · [Quick start](#quick-start) · [CLI](#command-line) ·
+Node.js 22.15+ · [Quick start](#quick-start) · [Install from source](#install-from-source) · [CLI](#command-line) ·
 [Features](https://github.com/Lakehouse-Typescript/seatunnel-typescript/blob/main/FEATURES.md) ·
 [Guide](GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) ·
 [Apache 2.0](LICENSE) · [Notice](NOTICE)
@@ -104,6 +104,18 @@ console.log(result.outputs.buyers); // [{ buyer: 'Ada' }]
 After `npm run build`, use `node dist/cli.js --help` for options or `node dist/cli.js --version` to check the version. The installed command is `seatunnel-ts`.
 
 Run `node dist/cli.js --explain --config examples/orders.conf -i minimum=3000` to inspect the execution plan. Use `--check` to validate the same job before writing any rows.
+
+## Install from source
+
+From the repository root, install this checkout in a temporary project. The last command prints the version of the installed `seatunnel-ts` CLI.
+
+```sh
+npm install
+app=$(mktemp -d)
+npm pack --silent --pack-destination "$app"
+npm --prefix "$app" install "$app"/*.tgz
+"$app/node_modules/.bin/seatunnel-ts" --version
+```
 
 ## Guides
 
