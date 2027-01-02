@@ -24,6 +24,7 @@ import type {
   Transform,
 } from './types.js';
 import { integer, nonempty, only, stringifyJson } from './values.js';
+import { resolvePlugin } from './plugin-resolution.js';
 
 export interface Compiled {
   plan: JobPlan;
@@ -33,19 +34,6 @@ export interface Compiled {
   sinks: Map<StagePlan, Sink>;
   consumers: Map<string, StagePlan[]>;
   outputs: Map<string, Row[]>;
-}
-
-function resolvePlugin<T>(
-  builtins: Record<string, T>,
-  extra: Record<string, T> | undefined,
-  name: string,
-): T {
-  const matches = [...Object.entries(builtins), ...Object.entries(extra ?? {})].filter(
-    ([key]) => key.toLowerCase() === name.toLowerCase(),
-  );
-  if (!matches.length) invalid('Unknown plugin ' + name);
-  if (matches.length > 1) invalid('Conflicting plugin registrations for ' + name);
-  return matches[0]![1]!;
 }
 
 async function printLine(line: string) {

@@ -1,7 +1,7 @@
-# SeaTunnel TypeScript
+# SeaTunnel TypeScript - Local data pipelines for files, HTTP APIs and SQLite
 
-Move data between files, HTTP APIs and SQLite tables in a single Node.js process. Write a SeaTunnel job in
-HOCON or JSON, or build a typed pipeline directly in your application.
+Write a SeaTunnel job in HOCON or JSON, or build a typed pipeline in your application.
+Run the entire job in a single Node.js process.
 
 Node.js 22.15+ · [Quick start](#quick-start) · [Install from source](#install-from-source) · [CLI](#command-line) ·
 [Features](https://github.com/Lakehouse-Typescript/seatunnel-typescript/blob/main/FEATURES.md) ·
